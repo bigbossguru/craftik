@@ -48,7 +48,8 @@ export function FileDropzone({ onFiles, accept, multiple = false }: Props) {
       <Upload className="text-muted-foreground size-8" aria-hidden />
       <span className="text-base font-medium">Перетащите файлы или нажмите, чтобы выбрать</span>
       <span className="text-muted-foreground text-sm">
-        PDF и изображения до 90 МБ. Можно вставить из буфера — Ctrl+V
+        PDF и изображения до 90 МБ
+        <span className="hidden sm:inline">. Можно вставить из буфера — Ctrl+V</span>
       </span>
       <input
         type="file"
