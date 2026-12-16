@@ -106,7 +106,7 @@ Craftik — открытое веб-приложение для быстрой �
 
 **Инфраструктура**
 - Docker Compose
-- Caddy — HTTPS и прокси
+- Cloudflare — Pages, HTTPS, WAF, Tunnel
 - Dramatiq + Valkey — очередь задач
 - GitHub Actions — CI / CD
 - Playwright, Vitest, pytest
@@ -128,22 +128,30 @@ flowchart LR
         CAM --> PREP
     end
 
+    subgraph cf["🟠 Cloudflare"]
+        direction TB
+        PAGES["📦 <b>Pages</b><br/>статика фронтенда · CDN"]
+        EDGE["🛡️ <b>Edge</b><br/>HTTPS · WAF · лимиты"]
+    end
+
     subgraph server["☁️ Сервер · Docker Compose"]
         direction TB
-        CADDY["🔐 <b>Caddy</b><br/>HTTPS · статика · лимиты"]
+        TUN["🔌 <b>cloudflared</b><br/>туннель без открытых портов"]
         API["⚡ <b>API</b><br/>FastAPI · Pydantic"]
         Q[("🧠 <b>Valkey</b><br/>очередь · статусы")]
         W["⚙️ <b>Воркеры</b><br/>PyMuPDF · OpenCV · Pillow · gifsicle"]
         S[("🗄️ <b>Хранилище</b><br/>автоудаление через 1 ч")]
-        CADDY --> API
+        TUN --> API
         API -- задача --> Q
         Q --> W
         W -- результат --> S
         API <-- файлы --> S
     end
 
-    UI -- "HTTPS · файлы и операции" --> CADDY
-    PREP -- загрузка --> CADDY
+    PAGES -. "сайт" .-> UI
+    UI -- "HTTPS · файлы и операции" --> EDGE
+    PREP -- загрузка --> EDGE
+    EDGE -- "Cloudflare Tunnel" --> TUN
     API -. "SSE · прогресс" .-> UI
     UI --- VIEW
 
@@ -152,10 +160,11 @@ flowchart LR
     classDef app fill:#dcfce7,stroke:#16a34a,stroke-width:1.5px,color:#14532d
     classDef data fill:#ede9fe,stroke:#7c3aed,stroke-width:1.5px,color:#3b0764
     class UI,VIEW,CAM,PREP browser
-    class CADDY edge
+    class PAGES,EDGE,TUN edge
     class API,W app
     class Q,S data
     style client fill:#f8fafc,stroke:#94a3b8,stroke-dasharray:4 3,color:#334155
+    style cf fill:#fff7ed,stroke:#f38020,stroke-dasharray:4 3,color:#7c2d12
     style server fill:#f8fafc,stroke:#94a3b8,stroke-dasharray:4 3,color:#334155
 ```
 
@@ -194,7 +203,7 @@ sequenceDiagram
 craftik/
 ├── frontend/          Next.js — интерфейс инструментов, камера, редактор
 ├── backend/           FastAPI + воркеры — PDF, изображения, GIF, хранилище
-├── deploy/            docker-compose.yml, Caddyfile, Dockerfile-ы
+├── deploy/            docker-compose.yml, конфигурация cloudflared, Dockerfile-ы
 └── docs/
     └── FEATURES.md    концепция, функции, техническое описание и план
 ```
