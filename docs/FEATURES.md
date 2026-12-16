@@ -240,21 +240,73 @@ Craftik — бесплатная открытая платформа для по
 
 Выбран вариант «браузер + сервер на Python»: браузер отвечает за интерфейс, предпросмотр и камеру, вся обработка файлов идёт на сервере.
 
+```mermaid
+flowchart LR
+    subgraph client["🌐 Браузер · компьютер и телефон"]
+        direction TB
+        UI["🖥️ <b>Интерфейс инструментов</b><br/>Next.js · React · Tailwind"]
+        VIEW["📄 <b>Предпросмотр PDF</b><br/>PDF.js"]
+        CAM["📸 <b>Камера</b><br/>живая рамка документа · OpenCV.js"]
+        PREP["🗜️ <b>Подготовка фото</b><br/>сжатие в Web Worker"]
+        CAM --> PREP
+    end
+
+    subgraph server["☁️ Сервер · Docker Compose"]
+        direction TB
+        CADDY["🔐 <b>Caddy</b><br/>HTTPS · статика · лимиты"]
+        API["⚡ <b>API</b><br/>FastAPI · Pydantic"]
+        Q[("🧠 <b>Valkey</b><br/>очередь · статусы")]
+        W["⚙️ <b>Воркеры</b><br/>PyMuPDF · OpenCV · Pillow · gifsicle"]
+        S[("🗄️ <b>Хранилище</b><br/>автоудаление через 1 ч")]
+        CADDY --> API
+        API -- задача --> Q
+        Q --> W
+        W -- результат --> S
+        API <-- файлы --> S
+    end
+
+    UI -- "HTTPS · файлы и операции" --> CADDY
+    PREP -- загрузка --> CADDY
+    API -. "SSE · прогресс" .-> UI
+    UI --- VIEW
+
+    classDef browser fill:#e0f2fe,stroke:#0284c7,stroke-width:1.5px,color:#0c4a6e
+    classDef edge fill:#fef3c7,stroke:#d97706,stroke-width:1.5px,color:#78350f
+    classDef app fill:#dcfce7,stroke:#16a34a,stroke-width:1.5px,color:#14532d
+    classDef data fill:#ede9fe,stroke:#7c3aed,stroke-width:1.5px,color:#3b0764
+    class UI,VIEW,CAM,PREP browser
+    class CADDY edge
+    class API,W app
+    class Q,S data
+    style client fill:#f8fafc,stroke:#94a3b8,stroke-dasharray:4 3,color:#334155
+    style server fill:#f8fafc,stroke:#94a3b8,stroke-dasharray:4 3,color:#334155
 ```
-Браузер (Next.js, статика)                 Сервер
-┌────────────────────────────┐   HTTPS    ┌──────────────────────────────────────────┐
-│ UI инструментов            │ ─────────► │ Caddy: TLS, статика, rate limit, прокси  │
-│ PDF.js — показ страниц     │            │   │                                      │
-│ Камера + OpenCV.js (рамка) │ ◄───SSE─── │   ▼                                      │
-│ Сжатие фото перед загрузкой│            │ API (FastAPI) ──► Valkey (очередь,       │
-└────────────────────────────┘            │   │                статусы, лимиты)      │
-                                          │   ▼                    ▲                 │
-                                          │ Воркеры (Dramatiq): PyMuPDF, OpenCV,     │
-                                          │ Pillow, gifsicle — изолированно          │
-                                          │   │                                      │
-                                          │   ▼                                      │
-                                          │ Хранилище файлов (том) + очистка 1 ч     │
-                                          └──────────────────────────────────────────┘
+
+**Как проходит операция**
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as 👤 Пользователь
+    participant B as 🌐 Браузер
+    participant A as ⚡ API
+    participant W as ⚙️ Воркер
+    participant S as 🗄️ Хранилище
+
+    U->>B: Выбирает файл или снимает камерой
+    B->>A: POST /files
+    A->>S: Сохраняет файл (срок жизни 1 ч)
+    A-->>B: file_id
+    U->>B: Настраивает операцию
+    B->>A: POST /pdf/{id}/edit
+    A-->>B: job_id
+    A->>W: Задача в очередь
+    B->>A: GET /jobs/{id}/events (SSE)
+    W->>S: Читает исходник, пишет результат
+    W-->>A: Готово
+    A-->>B: Прогресс и новый file_id
+    B-->>U: Предпросмотр и «Скачать»
+    Note over S: Через 1 час или по кнопке<br/>«Удалить сейчас» файлы удаляются
 ```
 
 Принципы архитектуры:
