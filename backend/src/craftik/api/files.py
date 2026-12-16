@@ -1,7 +1,7 @@
 from datetime import datetime
 from pathlib import PurePosixPath
 
-from fastapi import APIRouter, Request, Response, UploadFile, status
+from fastapi import APIRouter, Response, UploadFile, status
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
@@ -49,11 +49,8 @@ def clean_name(raw: str | None) -> str:
     response_model=FileOut,
 )
 def upload_file(
-    request: Request, file: UploadFile, owner: OwnerDep, store: FileStoreDep, settings: SettingsDep
+    file: UploadFile, owner: OwnerDep, store: FileStoreDep, settings: SettingsDep
 ) -> FileOut:
-    declared = int(request.headers.get("content-length") or 0)
-    if declared > settings.max_upload_bytes + MULTIPART_OVERHEAD:
-        raise too_large(settings.max_upload_bytes)
     try:
         meta = store.save(owner, clean_name(file.filename), file.file, settings.max_upload_bytes)
     except FileTooLarge:

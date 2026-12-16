@@ -1,3 +1,4 @@
+from collections.abc import Iterator
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -81,3 +82,30 @@ def test_delete_then_404(client: TestClient) -> None:
     response = client.get(f"/api/v1/files/{file_id}")
     assert response.status_code == 404
     assert response.json()["code"] == "file_not_found"
+
+
+def test_upload_stream_over_limit_is_cut_413(client: TestClient, settings: Settings) -> None:
+    settings.max_upload_bytes = 1000
+    boundary = "b0undary"
+    payload = (
+        (
+            f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="a.pdf"\r\n'
+            f"Content-Type: application/pdf\r\n\r\n"
+        ).encode()
+        + PDF
+        + b"\0" * 300_000
+        + f"\r\n--{boundary}--\r\n".encode()
+    )
+
+    def chunks() -> Iterator[bytes]:
+        for i in range(0, len(payload), 8192):
+            yield payload[i : i + 8192]
+
+    response = client.post(
+        "/api/v1/files",
+        content=chunks(),
+        headers={"content-type": f"multipart/form-data; boundary={boundary}"},
+    )
+    assert response.status_code == 413
+    assert response.json()["code"] == "file_too_large"
+    assert [p for p in settings.storage_dir.iterdir() if p.is_file()] == []

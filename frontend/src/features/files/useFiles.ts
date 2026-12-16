@@ -4,6 +4,7 @@ import { useCallback, useState } from "react";
 import type { FileOut } from "@/shared/api/client";
 import { ensureSession } from "@/shared/api/session";
 import { messageFor, UploadError } from "@/shared/upload/errors";
+import { rejectionFor } from "@/shared/upload/limits";
 import { uploadFile } from "@/shared/upload/uploadFile";
 
 export type Upload = {
@@ -24,6 +25,14 @@ export function useFiles() {
   const add = useCallback((files: File[]) => {
     for (const file of files) {
       const key = crypto.randomUUID();
+      const rejected = rejectionFor(file);
+      if (rejected) {
+        setUploads((list) => [
+          { key, name: file.name, progress: 0, error: messageFor(rejected) },
+          ...list,
+        ]);
+        continue;
+      }
       setUploads((list) => [{ key, name: file.name, progress: 0 }, ...list]);
       ensureSession()
         .then(() => uploadFile(file, (progress) => patch(key, { progress })))

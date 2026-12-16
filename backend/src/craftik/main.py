@@ -7,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from redis import Redis
 
 from craftik.api import files, health, jobs, session
+from craftik.api.body_limit import BodyLimitMiddleware
 from craftik.api.errors import install_error_handlers
 from craftik.jobs.store import JobStore
 from craftik.settings import Settings, load_settings
@@ -29,6 +30,10 @@ def create_app(settings: Settings | None = None, redis: Redis | None = None) -> 
     )
     app.state.job_store = JobStore(app.state.redis, timedelta(seconds=settings.file_ttl_seconds))
     install_error_handlers(app)
+    app.add_middleware(
+        BodyLimitMiddleware,
+        max_bytes=lambda: settings.max_upload_bytes + files.MULTIPART_OVERHEAD,
+    )
     if settings.cors_origins:
         app.add_middleware(
             CORSMiddleware,
