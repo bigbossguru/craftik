@@ -1,3 +1,5 @@
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import timedelta
 
 from fastapi import APIRouter, FastAPI
@@ -12,7 +14,13 @@ from craftik.storage.files import FileStore
 
 def create_app(settings: Settings | None = None, redis: Redis | None = None) -> FastAPI:
     settings = settings or load_settings()
-    app = FastAPI(title="Craftik API", version="0.1.0")
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        app.state.file_store.purge_expired()
+        yield
+
+    app = FastAPI(title="Craftik API", version="0.1.0", lifespan=lifespan)
     app.state.settings = settings
     app.state.redis = redis if redis is not None else Redis.from_url(settings.valkey_url)
     app.state.file_store = FileStore(
