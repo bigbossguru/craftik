@@ -1,8 +1,11 @@
+import os
 from collections.abc import Iterator
 from pathlib import Path
 
 import fakeredis
 import pytest
+
+os.environ.setdefault("CRAFTIK_BROKER", "stub")
 from fastapi.testclient import TestClient
 
 from craftik.main import create_app

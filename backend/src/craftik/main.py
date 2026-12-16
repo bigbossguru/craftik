@@ -6,8 +6,9 @@ from fastapi import APIRouter, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from redis import Redis
 
-from craftik.api import files, health
+from craftik.api import files, health, jobs
 from craftik.api.errors import install_error_handlers
+from craftik.jobs.store import JobStore
 from craftik.settings import Settings, load_settings
 from craftik.storage.files import FileStore
 
@@ -26,6 +27,7 @@ def create_app(settings: Settings | None = None, redis: Redis | None = None) -> 
     app.state.file_store = FileStore(
         settings.storage_dir, app.state.redis, timedelta(seconds=settings.file_ttl_seconds)
     )
+    app.state.job_store = JobStore(app.state.redis, timedelta(seconds=settings.file_ttl_seconds))
     install_error_handlers(app)
     if settings.cors_origins:
         app.add_middleware(
@@ -39,6 +41,7 @@ def create_app(settings: Settings | None = None, redis: Redis | None = None) -> 
     api = APIRouter(prefix="/api/v1")
     api.include_router(health.router)
     api.include_router(files.router)
+    api.include_router(jobs.router)
     app.include_router(api)
     return app
 

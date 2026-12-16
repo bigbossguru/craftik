@@ -1,5 +1,6 @@
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -14,6 +15,7 @@ class Settings(BaseSettings):
     cookie_secure: bool = True
     cors_origins: list[str] = []
     cleanup_interval_seconds: int = 300
+    broker: Literal["redis", "stub"] = "redis"
 
 
 @lru_cache
