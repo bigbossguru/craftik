@@ -6,7 +6,7 @@
     "dev": "next dev",
     "build": "next build",
     "lint": "eslint",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "next typegen && tsc --noEmit",
     "test": "vitest run",
     "e2e": "playwright test",
     "gen:api": "cd ../backend && uv run python -m craftik.openapi > ../frontend/openapi.json && cd ../frontend && openapi-typescript openapi.json -o src/shared/api/schema.d.ts"
