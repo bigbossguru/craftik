@@ -1,0 +1,47 @@
+[project]
+name = "craftik"
+version = "0.1.0"
+description = "Craftik backend: document processing API and workers"
+license = "AGPL-3.0-only"
+requires-python = ">=3.13"
+dependencies = [
+    "dramatiq[redis]>=2.2.1",
+    "fastapi[standard]>=0.168.1",
+    "filetype>=1.2.0",
+    "pydantic-settings>=2.16.4",
+    "redis>=8.2.1",
+    "sse-starlette>=4.0.1",
+]
+
+[build-system]
+requires = ["uv_build>=0.12.18,<0.13.0"]
+build-backend = "uv_build"
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
+
+[tool.mypy]
+strict = true
+mypy_path = "src"
+plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+module = ["filetype", "filetype.*", "dramatiq", "dramatiq.*", "fakeredis", "fakeredis.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[dependency-groups]
+dev = [
+    "fakeredis>=2.41.0",
+    "httpx>=0.29.0",
+    "mypy>=2.4.1",
+    "pytest>=9.2.0",
+    "ruff>=0.17.7",
+]

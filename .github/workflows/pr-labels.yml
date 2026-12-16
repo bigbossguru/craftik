@@ -1,0 +1,24 @@
+name: PR labels
+
+# At most one release:* label per PR, so the version bump is unambiguous.
+on:
+  pull_request:
+    types: [opened, reopened, labeled, unlabeled, synchronize]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: One release label at most
+        env:
+          LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+        run: |
+          count=$(jq '[.[] | select(startswith("release:"))] | length' <<<"$LABELS")
+          echo "release labels: $count"
+          if [ "$count" -gt 1 ]; then
+            echo "::error::Choose one of release:major, release:minor, release:patch"
+            exit 1
+          fi

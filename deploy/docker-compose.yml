@@ -1,0 +1,59 @@
+name: craftik
+
+x-backend: &backend
+  build: ../backend
+  image: craftik-backend
+  restart: unless-stopped
+  environment:
+    CRAFTIK_VALKEY_URL: redis://valkey:6379/0
+    CRAFTIK_CORS_ORIGINS: ${CRAFTIK_CORS_ORIGINS:-[]}
+  volumes:
+    - storage:/data/storage
+  depends_on:
+    valkey:
+      condition: service_healthy
+
+services:
+  valkey:
+    image: valkey/valkey:8-alpine
+    restart: unless-stopped
+    command: ["valkey-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks: [internal]
+
+  # The server-wide cloudflared container (run separately, outside this project) proxies the
+  # API hostname to this port. Bound to localhost by default: not reachable from the internet.
+  api:
+    <<: *backend
+    ports:
+      - "${CRAFTIK_API_BIND:-127.0.0.1}:${CRAFTIK_API_PORT:-8000}:8000"
+    networks: [internal, edge]
+
+  # Untrusted files are parsed here: no internet, read-only filesystem, bounded resources.
+  worker:
+    <<: *backend
+    command: ["dramatiq", "craftik.jobs.actors", "--processes", "2", "--threads", "2"]
+    read_only: true
+    tmpfs: [/tmp]
+    mem_limit: 1g
+    pids_limit: 256
+    networks: [internal]
+
+  cleaner:
+    <<: *backend
+    command: ["python", "-m", "craftik.storage.cleanup"]
+    read_only: true
+    networks: [internal]
+
+networks:
+  internal:
+    internal: true
+  # Plain bridge for the published API port; internal networks cannot publish ports.
+  edge: {}
+
+volumes:
+  storage:

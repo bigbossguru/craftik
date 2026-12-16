@@ -1,0 +1,5 @@
+# Local development: allow the owner cookie over plain HTTP.
+services:
+  api:
+    environment:
+      CRAFTIK_COOKIE_SECURE: "false"
