@@ -25,8 +25,12 @@ services:
       retries: 10
     networks: [internal]
 
+  # The server-wide cloudflared container (run separately, outside this project) proxies the
+  # API hostname to this port. Bound to localhost by default: not reachable from the internet.
   api:
     <<: *backend
+    ports:
+      - "${CRAFTIK_API_BIND:-127.0.0.1}:${CRAFTIK_API_PORT:-8000}:8000"
     networks: [internal, edge]
 
   # Untrusted files are parsed here: no internet, read-only filesystem, bounded resources.
@@ -45,19 +49,10 @@ services:
     read_only: true
     networks: [internal]
 
-  # Public entry through Cloudflare Tunnel: no inbound ports on the server.
-  cloudflared:
-    image: cloudflare/cloudflared:latest
-    restart: unless-stopped
-    command: ["tunnel", "--no-autoupdate", "run"]
-    environment:
-      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
-    profiles: [cloudflare]
-    networks: [edge]
-
 networks:
   internal:
     internal: true
+  # Plain bridge for the published API port; internal networks cannot publish ports.
   edge: {}
 
 volumes:

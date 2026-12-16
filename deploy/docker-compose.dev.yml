@@ -1,7 +1,5 @@
-# Local development: publish the API on localhost and allow cookies over plain HTTP.
+# Local development: allow the owner cookie over plain HTTP.
 services:
   api:
-    ports:
-      - "127.0.0.1:8000:8000"
     environment:
       CRAFTIK_COOKIE_SECURE: "false"

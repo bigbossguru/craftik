@@ -136,12 +136,12 @@ flowchart LR
 
     subgraph server["☁️ Сервер · Docker Compose"]
         direction TB
-        TUN["🔌 <b>cloudflared</b><br/>туннель без открытых портов"]
+        TUN["🔌 <b>cloudflared</b><br/>общий контейнер сервера · вне проекта"]
         API["⚡ <b>API</b><br/>FastAPI · Pydantic"]
         Q[("🧠 <b>Valkey</b><br/>очередь · статусы")]
         W["⚙️ <b>Воркеры</b><br/>PyMuPDF · OpenCV · Pillow · gifsicle"]
         S[("🗄️ <b>Хранилище</b><br/>автоудаление через 1 ч")]
-        TUN --> API
+        TUN -- "127.0.0.1:8000" --> API
         API -- задача --> Q
         Q --> W
         W -- результат --> S
@@ -203,7 +203,7 @@ sequenceDiagram
 craftik/
 ├── frontend/          Next.js — интерфейс инструментов, камера, редактор
 ├── backend/           FastAPI + воркеры — PDF, изображения, GIF, хранилище
-├── deploy/            docker-compose.yml, конфигурация cloudflared, Dockerfile-ы
+├── deploy/            docker-compose.yml, Dockerfile-ы, пример .env
 └── docs/
     └── FEATURES.md    концепция, функции, техническое описание и план
 ```
