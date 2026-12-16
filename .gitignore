@@ -10,7 +10,7 @@ wheels/
 .venv
 
 # Craftik
-storage/
+/backend/storage/
 .env
 node_modules/
 .next/
