@@ -8,3 +8,15 @@ wheels/
 
 # Virtual environments
 .venv
+
+# Craftik
+storage/
+.env
+node_modules/
+.next/
+out/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+playwright-report/
+test-results/
