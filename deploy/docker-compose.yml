@@ -1,0 +1,64 @@
+name: craftik
+
+x-backend: &backend
+  build: ../backend
+  image: craftik-backend
+  restart: unless-stopped
+  environment:
+    CRAFTIK_VALKEY_URL: redis://valkey:6379/0
+    CRAFTIK_CORS_ORIGINS: ${CRAFTIK_CORS_ORIGINS:-[]}
+  volumes:
+    - storage:/data/storage
+  depends_on:
+    valkey:
+      condition: service_healthy
+
+services:
+  valkey:
+    image: valkey/valkey:8-alpine
+    restart: unless-stopped
+    command: ["valkey-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks: [internal]
+
+  api:
+    <<: *backend
+    networks: [internal, edge]
+
+  # Untrusted files are parsed here: no internet, read-only filesystem, bounded resources.
+  worker:
+    <<: *backend
+    command: ["dramatiq", "craftik.jobs.actors", "--processes", "2", "--threads", "2"]
+    read_only: true
+    tmpfs: [/tmp]
+    mem_limit: 1g
+    pids_limit: 256
+    networks: [internal]
+
+  cleaner:
+    <<: *backend
+    command: ["python", "-m", "craftik.storage.cleanup"]
+    read_only: true
+    networks: [internal]
+
+  # Public entry through Cloudflare Tunnel: no inbound ports on the server.
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: ["tunnel", "--no-autoupdate", "run"]
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
+    profiles: [cloudflare]
+    networks: [edge]
+
+networks:
+  internal:
+    internal: true
+  edge: {}
+
+volumes:
+  storage:
