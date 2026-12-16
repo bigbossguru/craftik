@@ -1,0 +1,16 @@
+# Sections of auto-generated release notes, chosen by PR labels.
+changelog:
+  exclude:
+    labels:
+      - skip-changelog
+  categories:
+    - title: Новое
+      labels: [feature, enhancement]
+    - title: Исправления
+      labels: [fix, bug]
+    - title: Документация
+      labels: [docs, documentation]
+    - title: CI и инфраструктура
+      labels: [ci]
+    - title: Прочее
+      labels: ["*"]

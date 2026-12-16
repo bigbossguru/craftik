@@ -271,7 +271,9 @@ pnpm dev
 2. Создайте ветку: `git checkout -b feature/my-feature`
 3. Внесите изменения и добавьте тесты
 4. Убедитесь, что проходят проверки: `ruff`, `mypy`, `pytest`, `pnpm lint`, `pnpm test`
-5. Откройте Pull Request
+5. Откройте Pull Request и поставьте метки: раздел (`feature`, `fix`, `docs`, `ci`) и, если PR выпускает релиз, версию (`release:major`, `release:minor`, `release:patch`)
+
+Релизы создаются автоматически: после merge PR с меткой `release:*` появляются тег `vX.Y.Z` и [GitHub Release](https://github.com/bigbossguru/craftik/releases) с заметками, сгруппированными по меткам.
 
 Перед крупными изменениями лучше открыть [Issue](https://github.com/bigbossguru/craftik/issues) и обсудить идею.
 
