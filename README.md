@@ -8,7 +8,9 @@
 защищайте файлы паролем и создавайте GIF — на компьютере и в телефоне, без установки и регистрации.
 
 ![Status](https://img.shields.io/badge/статус-в%20разработке-orange)
-![License](https://img.shields.io/badge/license-AGPL--3.0-blue)
+[![License](https://img.shields.io/github/license/bigbossguru/craftik)](LICENSE)
+[![GitHub stars](https://img.shields.io/github/stars/bigbossguru/craftik)](https://github.com/bigbossguru/craftik/stargazers)
+[![GitHub issues](https://img.shields.io/github/issues/bigbossguru/craftik)](https://github.com/bigbossguru/craftik/issues)
 ![Python](https://img.shields.io/badge/Python-3.13-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)
 ![Next.js](https://img.shields.io/badge/Next.js-16-000000?logo=nextdotjs&logoColor=white)
@@ -147,7 +149,7 @@ craftik/
 **Требования:** Docker и Docker Compose; для разработки — Python 3.13 с [uv](https://docs.astral.sh/uv/) и Node.js с pnpm.
 
 ```bash
-git clone <url-репозитория> craftik
+git clone https://github.com/bigbossguru/craftik.git
 cd craftik
 
 # Всё сразу в Docker
@@ -204,7 +206,7 @@ pnpm dev
 4. Убедитесь, что проходят проверки: `ruff`, `mypy`, `pytest`, `pnpm lint`, `pnpm test`
 5. Откройте Pull Request
 
-Перед крупными изменениями лучше открыть Issue и обсудить идею.
+Перед крупными изменениями лучше открыть [Issue](https://github.com/bigbossguru/craftik/issues) и обсудить идею.
 
 ## 📝 Лицензия
 
