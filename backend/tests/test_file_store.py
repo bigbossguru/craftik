@@ -148,3 +148,17 @@ def test_purge_orphans(store: FileStore, redis: fakeredis.FakeRedis, clock: Cloc
     os.utime(stale_tmp, (old, old))
     assert store.purge_expired() == 1
     assert _disk(store) == []
+
+
+def test_purge_during_save_keeps_the_new_file(
+    store: FileStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real_replace = os.replace
+
+    def replace_then_purge(src: str, dst: str) -> None:
+        real_replace(src, dst)
+        store.purge_expired()  # the cleaner runs right after the file lands
+
+    monkeypatch.setattr("craftik.storage.files.os.replace", replace_then_purge)
+    meta = store.save("owner", "a.pdf", io.BytesIO(PDF), MAX)
+    assert store.get(meta.id, "owner").id == meta.id

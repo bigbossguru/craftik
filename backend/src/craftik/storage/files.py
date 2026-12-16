@@ -67,21 +67,25 @@ class FileStore:
         tmp_path = self._tmp / file_id
         try:
             size, media_type = self._write(source, tmp_path, max_bytes)
-            os.replace(tmp_path, self.root / file_id)
+            now = self.clock()
+            meta = FileMeta(
+                id=file_id,
+                owner_id=owner_id,
+                name=name,
+                media_type=media_type,
+                size=size,
+                created_at=now,
+                expires_at=now + self.ttl,
+            )
+            # Metadata first: a purge running right after the move must see a known file.
+            self._put(meta)
+            try:
+                os.replace(tmp_path, self.root / file_id)
+            except OSError:
+                self.redis.delete(self._key(file_id))
+                raise
         finally:
             tmp_path.unlink(missing_ok=True)
-
-        now = self.clock()
-        meta = FileMeta(
-            id=file_id,
-            owner_id=owner_id,
-            name=name,
-            media_type=media_type,
-            size=size,
-            created_at=now,
-            expires_at=now + self.ttl,
-        )
-        self._put(meta)
         log.info("stored file %s (%s, %d bytes)", file_id, media_type, size)
         return meta
 
