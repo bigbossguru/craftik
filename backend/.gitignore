@@ -1,1 +1,3 @@
 /storage-e2e/
+/tests/corpus/real/*
+!/tests/corpus/real/.gitkeep
