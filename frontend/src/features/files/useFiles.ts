@@ -2,6 +2,7 @@
 
 import { useCallback, useState } from "react";
 import type { FileOut } from "@/shared/api/client";
+import { ensureSession } from "@/shared/api/session";
 import { messageFor, UploadError } from "@/shared/upload/errors";
 import { uploadFile } from "@/shared/upload/uploadFile";
 
@@ -24,7 +25,8 @@ export function useFiles() {
     for (const file of files) {
       const key = crypto.randomUUID();
       setUploads((list) => [{ key, name: file.name, progress: 0 }, ...list]);
-      uploadFile(file, (progress) => patch(key, { progress }))
+      ensureSession()
+        .then(() => uploadFile(file, (progress) => patch(key, { progress })))
         .then((stored) => patch(key, { file: stored, progress: 1 }))
         .catch((e: unknown) =>
           patch(key, { error: messageFor(e instanceof UploadError ? e.code : "") }),

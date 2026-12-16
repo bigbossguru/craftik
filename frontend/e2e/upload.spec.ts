@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import fs from "node:fs";
 import path from "node:path";
 
 const PDF = path.join(__dirname, "fixtures", "sample.pdf");
@@ -42,5 +43,21 @@ test("shows the six MVP tools", async ({ page }) => {
     "Пакетное кадрирование",
   ]) {
     await expect(tools.filter({ hasText: title })).toHaveCount(1);
+  }
+});
+
+test("first visit: several files at once all stay downloadable", async ({ page }) => {
+  await page.goto("/");
+  await page.getByLabel("Выбрать файлы").setInputFiles([
+    { name: "one.pdf", mimeType: "application/pdf", buffer: fs.readFileSync(PDF) },
+    { name: "two.pdf", mimeType: "application/pdf", buffer: fs.readFileSync(PDF) },
+    { name: "three.pdf", mimeType: "application/pdf", buffer: fs.readFileSync(PDF) },
+  ]);
+  for (const name of ["one.pdf", "two.pdf", "three.pdf"]) {
+    const card = page.getByTestId("file-card").filter({ hasText: name });
+    await expect(card).toContainText("Удалится через");
+    const href = await card.getByRole("link", { name: "Скачать" }).getAttribute("href");
+    const response = await page.request.get(href!);
+    expect(response.status(), name).toBe(200);
   }
 });
