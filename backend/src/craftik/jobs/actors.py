@@ -13,6 +13,8 @@ from redis import Redis
 from craftik.jobs import broker as _broker  # noqa: F401  (configures the broker first)
 from craftik.jobs.store import JobStatus, JobStore
 from craftik.pdf import PdfOperationError, result_name
+from craftik.pdf.analyze import analyze
+from craftik.pdf.cache import save_structure
 from craftik.pdf.pages import edit_pages
 from craftik.pdf.protect import protect, unlock
 from craftik.settings import load_settings
@@ -124,7 +126,15 @@ def _pdf_operation(job_id: str, file_id: str, owner_id: str, kind: str) -> None:
     ctx.jobs.update(job_id, status=JobStatus.running, progress=0.1)
     try:
         meta = ctx.files.get(file_id, owner_id)
-        out = _run(kind, ctx.files.path(meta).read_bytes(), params)
+        data = ctx.files.path(meta).read_bytes()
+        if kind == "analyze":
+            structure = analyze(data).model_dump_json()
+            save_structure(ctx.jobs.redis, file_id, structure, ctx.files.ttl)
+            ctx.jobs.update(
+                job_id, status=JobStatus.done, progress=1.0, result={"structure": "ready"}
+            )
+            return
+        out = _run(kind, data, params)
         ctx.jobs.update(job_id, progress=0.9)
         result = ctx.files.save(
             owner_id, result_name(meta.name, SUFFIXES[kind]), io.BytesIO(out), MAX_RESULT_BYTES

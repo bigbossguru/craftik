@@ -94,3 +94,18 @@ def test_pdf_endpoints_refuse_another_users_file(client: TestClient) -> None:
         response = stranger.post(f"/api/v1/pdf/{file_id}/{path}", json=body)
         assert response.status_code == 404
         assert response.json()["code"] == "file_not_found"
+
+
+def test_analyze_then_read_structure(client: TestClient, worker: dramatiq.Worker) -> None:
+    file_id = _upload(client, _three_pages(), "a.pdf")
+    missing = client.get(f"/api/v1/pdf/{file_id}/structure")
+    assert missing.status_code == 404
+    assert missing.json()["code"] == "not_analyzed"
+    started = client.post(f"/api/v1/pdf/{file_id}/analyze").json()
+    worker.join()
+    assert _finish(client, started)["status"] == "done"
+    structure = client.get(f"/api/v1/pdf/{file_id}/structure").json()
+    assert [p["spans"][0]["text"] for p in structure["pages"]] == ["Page 1", "Page 2", "Page 3"]
+    assert structure["signed"] is False
+    stranger = TestClient(client.app)
+    assert stranger.get(f"/api/v1/pdf/{file_id}/structure").json()["code"] == "file_not_found"
