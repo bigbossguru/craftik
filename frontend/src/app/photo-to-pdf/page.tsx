@@ -2,6 +2,7 @@
 
 import { ArrowLeft } from "lucide-react";
 import Link from "next/link";
+import { CameraCapture } from "@/features/scan/camera/CameraView";
 import { PhotoToPdf } from "@/features/scan/PhotoToPdf";
 import { TOOLS } from "@/features/tools/tools";
 
@@ -17,7 +18,7 @@ export default function PhotoToPdfPage() {
         <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">{tool.title}</h1>
         <p className="text-muted-foreground">{tool.description}</p>
       </header>
-      <PhotoToPdf />
+      <PhotoToPdf Camera={CameraCapture} />
     </main>
   );
 }

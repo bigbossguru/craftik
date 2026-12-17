@@ -58,7 +58,8 @@ async function makePreview(fileId: string, p: Pick<ScanPage, "corners" | "rotate
   return file.id;
 }
 
-export type AddPhotos = (files: File[], found?: (Corners | null)[]) => void;
+/** `found[i]`: the sheet the camera already saw (null — the whole photo); undefined — ask the server. */
+export type AddPhotos = (files: File[], found?: (Corners | null | undefined)[]) => void;
 
 export function PhotoToPdf({ Camera }: { Camera?: ComponentType<{ onPhotos: AddPhotos }> }) {
   const [state, setState] = useState<ScanState>(emptyScan);
@@ -87,7 +88,7 @@ export function PhotoToPdf({ Camera }: { Camera?: ComponentType<{ onPhotos: AddP
   };
 
   /** Photos from the gallery or the camera: upload, find the sheet (unless known), preview. */
-  const add = (files: File[], found?: (Corners | null)[]) => {
+  const add: AddPhotos = (files, found) => {
     setError(null);
     const room = MAX_PHOTOS - latest.current.pages.length;
     if (files.length > room) setError(`За один раз — не больше ${MAX_PHOTOS} фото.`);
