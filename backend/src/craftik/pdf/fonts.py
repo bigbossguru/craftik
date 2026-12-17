@@ -99,3 +99,23 @@ def resolve_font(
             return ResolvedFont(f"{family}-{style}", data, substituted=True)
     font_path = fonts_dir / "LiberationSans-Regular.ttf"
     return ResolvedFont("LiberationSans-Regular", font_path.read_bytes(), substituted=True)
+
+
+def can_draw(buffer: bytes, text: str) -> bool:
+    return _draws(pymupdf.Font(fontbuffer=buffer), text)
+
+
+FAMILIES = {"sans": "LiberationSans", "serif": "LiberationSerif", "mono": "LiberationMono"}
+
+
+def family_font(
+    family: str, bold: bool, italic: bool, fonts_dir: Path | None = None
+) -> ResolvedFont:
+    """An open font for text the user adds to a page."""
+    fonts_dir = fonts_dir or load_settings().fonts_dir
+    style = (
+        "BoldItalic" if bold and italic else "Bold" if bold else "Italic" if italic else "Regular"
+    )
+    name = f"{FAMILIES[family]}-{style}"
+    _, data = _open_font(fonts_dir / f"{name}.ttf")
+    return ResolvedFont(name, data, substituted=False)

@@ -127,6 +127,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/pdf/{file_id}/analyze": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Analyze Pdf
+         * @description Extract the document structure for the editor; read it with GET .../structure.
+         */
+        post: operations["analyze_pdf"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/pdf/{file_id}/edit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Edit Pdf
+         * @description Apply editor operations in order; the job result reports each failed one.
+         */
+        post: operations["edit_pdf"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/pdf/{file_id}/pages": {
         parameters: {
             query?: never;
@@ -155,6 +195,23 @@ export interface paths {
         put?: never;
         /** Protect Pdf */
         post: operations["protect_pdf"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/pdf/{file_id}/structure": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Structure */
+        get: operations["get_structure"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -202,6 +259,67 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AddImage */
+        AddImage: {
+            /** File Id */
+            file_id: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            op: "add_image";
+            /** Page */
+            page: number;
+            /** Rect */
+            rect: [
+                number,
+                number,
+                number,
+                number
+            ];
+        };
+        /** AddText */
+        AddText: {
+            /**
+             * Bold
+             * @default false
+             */
+            bold: boolean;
+            /**
+             * Color
+             * @default #000000
+             */
+            color: string;
+            /**
+             * Font
+             * @default sans
+             * @enum {string}
+             */
+            font: "sans" | "serif" | "mono";
+            /**
+             * Italic
+             * @default false
+             */
+            italic: boolean;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            op: "add_text";
+            /** Page */
+            page: number;
+            /**
+             * Size
+             * @default 12
+             */
+            size: number;
+            /** Text */
+            text: string;
+            /** X */
+            x: number;
+            /** Y */
+            y: number;
+        };
         /** Body_upload_file */
         Body_upload_file: {
             /**
@@ -209,6 +327,30 @@ export interface components {
              * Format: binary
              */
             file: string;
+        };
+        /** DeleteImage */
+        DeleteImage: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            op: "delete_image";
+            /** Page */
+            page: number;
+            /** Xref */
+            xref: number;
+        };
+        /** DocumentStructure */
+        DocumentStructure: {
+            /** Pages */
+            pages: components["schemas"]["PageStructure"][];
+            /** Signed */
+            signed: boolean;
+        };
+        /** EditIn */
+        EditIn: {
+            /** Ops */
+            ops: (components["schemas"]["ReplaceText"] | components["schemas"]["AddText"] | components["schemas"]["AddImage"] | components["schemas"]["DeleteImage"] | components["schemas"]["Patch"])[];
         };
         /** EditPagesIn */
         EditPagesIn: {
@@ -238,6 +380,18 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /** ImageBox */
+        ImageBox: {
+            /** Rect */
+            rect: [
+                number,
+                number,
+                number,
+                number
+            ];
+            /** Xref */
+            xref: number;
         };
         /** JobOut */
         JobOut: {
@@ -281,6 +435,47 @@ export interface components {
              */
             rotate: 0 | 90 | 180 | 270;
         };
+        /** PageStructure */
+        PageStructure: {
+            /** Box */
+            box: [
+                number,
+                number,
+                number,
+                number
+            ];
+            /** Height */
+            height: number;
+            /** Images */
+            images: components["schemas"]["ImageBox"][];
+            /** Rotation */
+            rotation: number;
+            /** Spans */
+            spans: components["schemas"]["TextSpan"][];
+            /** Width */
+            width: number;
+        };
+        /** Patch */
+        Patch: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            op: "patch";
+            /** Page */
+            page: number;
+            /** Rect */
+            rect: [
+                number,
+                number,
+                number,
+                number
+            ];
+            /** Size */
+            size?: number | null;
+            /** Text */
+            text: string;
+        };
         /** ProtectIn */
         ProtectIn: {
             /**
@@ -295,6 +490,59 @@ export interface components {
             allow_print: boolean;
             /** Password */
             password: string;
+        };
+        /**
+         * ReplaceText
+         * @description Replace `old`, starting at the character whose origin is (x, y); empty text deletes it.
+         */
+        ReplaceText: {
+            /** Old */
+            old: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            op: "replace_text";
+            /** Page */
+            page: number;
+            /** Text */
+            text: string;
+            /** X */
+            x: number;
+            /** Y */
+            y: number;
+        };
+        /** TextSpan */
+        TextSpan: {
+            /** Bbox */
+            bbox: [
+                number,
+                number,
+                number,
+                number
+            ];
+            /** Bold */
+            bold: boolean;
+            /** Char X */
+            char_x: number[];
+            /** Color */
+            color: string;
+            /** Editable */
+            editable: boolean;
+            /** Font */
+            font: string;
+            /** Italic */
+            italic: boolean;
+            /** Reason */
+            reason: string | null;
+            /** Size */
+            size: number;
+            /** Text */
+            text: string;
+            /** X */
+            x: number;
+            /** Y */
+            y: number;
         };
         /** UnlockIn */
         UnlockIn: {
@@ -560,6 +808,72 @@ export interface operations {
             };
         };
     };
+    analyze_pdf: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                file_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobStarted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    edit_pdf: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                file_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EditIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobStarted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     edit_pages: {
         parameters: {
             query?: never;
@@ -617,6 +931,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["JobStarted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_structure: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                file_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentStructure"];
                 };
             };
             /** @description Validation Error */

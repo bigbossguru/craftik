@@ -19,6 +19,8 @@ export default function config(phase: string): NextConfig {
     // Same-origin API in development, so the owner cookie works without CORS.
     return {
       ...base,
+      // The floating indicator covers bottom-left buttons on phone screens (and in e2e).
+      devIndicators: false,
       async rewrites() {
         return [{ source: "/api/:path*", destination: `${API_DEV_ORIGIN}/api/:path*` }];
       },

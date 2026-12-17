@@ -1,22 +1,24 @@
 import { api, apiUrl, type FileOut } from "./client";
 import { UploadError } from "@/shared/upload/errors";
 
-type JobStatus = {
+export type JobStatus = {
   status: "queued" | "running" | "done" | "failed";
   progress: number;
   result_file_id: string | null;
+  result: Record<string, string> | null;
   error_code: string | null;
 };
 
-/** Start a server job, follow its progress over SSE and return the produced file. */
-export async function runJob(
-  start: () => Promise<{ data?: { job_id: string }; error?: unknown }>,
+type Started = { data?: { job_id: string }; error?: unknown };
+
+/** Start a server job and follow it over SSE until it finishes (done or failed). */
+export async function followJob(
+  start: () => Promise<Started>,
   onProgress: (fraction: number) => void = () => {},
-): Promise<FileOut> {
+): Promise<JobStatus> {
   const { data, error } = await start();
   if (!data) throw new UploadError((error as { code?: string } | undefined)?.code ?? "network");
-
-  const job = await new Promise<JobStatus>((resolve, reject) => {
+  return new Promise<JobStatus>((resolve, reject) => {
     const events = new EventSource(apiUrl(`/api/v1/jobs/${data.job_id}/events`), {
       withCredentials: true,
     });
@@ -34,6 +36,14 @@ export async function runJob(
       if (events.readyState === EventSource.CLOSED) reject(new UploadError("network"));
     };
   });
+}
+
+/** Start a job that produces a file and return that file. */
+export async function runJob(
+  start: () => Promise<Started>,
+  onProgress: (fraction: number) => void = () => {},
+): Promise<FileOut> {
+  const job = await followJob(start, onProgress);
   if (job.status === "failed" || !job.result_file_id) {
     throw new UploadError(job.error_code ?? "internal_error");
   }

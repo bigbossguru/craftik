@@ -28,7 +28,7 @@ export const TOOLS: Tool[] = [
     title: "Редактор PDF",
     description: "Исправьте дату, сумму или слово прямо в документе",
     icon: FilePenLine,
-    ready: false,
+    ready: true,
     accepts: "pdf",
   },
   {
