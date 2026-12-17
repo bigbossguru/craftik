@@ -135,10 +135,11 @@ export function PhotoToPdf({ Camera }: { Camera?: ComponentType<{ onPhotos: AddP
       );
       void photoQueue(async () => {
         try {
-          const rejected = rejectionFor(file);
+          const prepared = await preparePhoto(file); // a large photo shrinks here: check after
+          const rejected = rejectionFor(prepared);
           if (rejected) throw new UploadError(rejected);
           await ensureSession();
-          const stored = await uploadFile(await preparePhoto(file), () => {});
+          const stored = await uploadFile(prepared, () => {});
           patch(id, { fileId: stored.id, status: "detecting" });
           let corners = known ?? null;
           if (known === undefined) {

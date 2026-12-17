@@ -59,6 +59,14 @@ def upload_file(
         raise too_large(settings.max_upload_bytes) from None
     except UnsupportedType:
         raise ApiError(415, "unsupported_type", "Этот тип файла не поддерживается") from None
+    if meta.media_type.startswith("image/") and meta.size > settings.max_image_bytes:
+        store.delete(meta.id, owner)
+        raise ApiError(
+            413,
+            "image_too_large",
+            "Картинка слишком большая",
+            f"Картинки — до {settings.max_image_bytes // 1_048_576} МБ",
+        )
     return FileOut.of(meta)
 
 

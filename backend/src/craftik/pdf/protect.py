@@ -7,7 +7,7 @@ import secrets
 import pymupdf
 
 from craftik.pdf import PdfOperationError
-from craftik.pdf._open import open_pdf
+from craftik.pdf._open import check_pages, open_pdf
 
 
 def protect(pdf: bytes, password: str, *, allow_print: bool, allow_copy: bool) -> bytes:
@@ -36,5 +36,6 @@ def unlock(pdf: bytes, password: str) -> bytes:
         raise PdfOperationError("not_encrypted")
     if not doc.authenticate(password):
         raise PdfOperationError("wrong_password")
+    check_pages(doc)
     out: bytes = doc.tobytes(garbage=3, deflate=True, encryption=pymupdf.PDF_ENCRYPT_NONE)
     return out
