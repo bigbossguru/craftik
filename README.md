@@ -97,6 +97,7 @@ Craftik — открытое веб-приложение для быстрой �
 - Python 3.13 + uv
 - FastAPI + Pydantic v2
 - PyMuPDF — правка PDF
+- pikepdf — точная правка текста в потоке PDF
 - OpenCV — скан и улучшение
 - Pillow + pillow-heif
 - gifsicle — оптимизация GIF

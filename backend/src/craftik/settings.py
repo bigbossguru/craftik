@@ -16,6 +16,7 @@ class Settings(BaseSettings):
     cors_origins: list[str] = []
     cleanup_interval_seconds: int = 300
     broker: Literal["redis", "stub"] = "redis"
+    fonts_dir: Path = Path("fonts")
 
 
 @lru_cache

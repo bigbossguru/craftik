@@ -8,7 +8,10 @@ dependencies = [
     "dramatiq[redis]>=2.2.1",
     "fastapi[standard]>=0.168.1",
     "filetype>=1.2.0",
+    "pikepdf>=10.18.4",
+    "pillow>=13.0.0",
     "pydantic-settings>=2.16.4",
+    "pymupdf>=2.2",
     "redis>=8.2.1",
     "sse-starlette>=4.0.1",
 ]
@@ -23,6 +26,8 @@ target-version = "py313"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
+# Russian text is everywhere: Cyrillic letters that look Latin are not a mistake here.
+ignore = ["RUF001", "RUF002", "RUF003"]
 
 [tool.mypy]
 strict = true
@@ -43,5 +48,6 @@ dev = [
     "httpx>=0.29.0",
     "mypy>=2.4.1",
     "pytest>=9.2.0",
+    "python-docx>=1.2.0",
     "ruff>=0.17.7",
 ]
