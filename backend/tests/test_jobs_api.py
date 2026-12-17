@@ -1,31 +1,13 @@
 import hashlib
 import json
-from collections.abc import Iterator
 from pathlib import Path
 
 import dramatiq
-import pytest
-from dramatiq.brokers.stub import StubBroker
 from fastapi.testclient import TestClient
 
 from craftik.jobs import actors
-from craftik.jobs.actors import JobContext
 
 PDF = (Path(__file__).parent / "fixtures" / "sample.pdf").read_bytes()
-
-
-@pytest.fixture
-def worker(client: TestClient) -> Iterator[dramatiq.Worker]:
-    broker = dramatiq.get_broker()
-    assert isinstance(broker, StubBroker)
-    broker.flush_all()
-    state = client.app.state  # type: ignore[attr-defined]
-    actors.set_context(JobContext(files=state.file_store, jobs=state.job_store))
-    w = dramatiq.Worker(broker, worker_timeout=100)
-    w.start()
-    yield w
-    w.stop()
-    actors.set_context(None)
 
 
 def _start_checksum(client: TestClient) -> str:

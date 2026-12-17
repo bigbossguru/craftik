@@ -2,11 +2,12 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import timedelta
 
+import dramatiq
 from fastapi import APIRouter, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from redis import Redis
 
-from craftik.api import files, health, jobs, session
+from craftik.api import files, health, jobs, pdf, session
 from craftik.api.body_limit import BodyLimitMiddleware
 from craftik.api.errors import install_error_handlers
 from craftik.jobs.store import JobStore
@@ -20,7 +21,14 @@ def create_app(settings: Settings | None = None, redis: Redis | None = None) -> 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.file_store.purge_expired()
+        worker = None
+        if settings.inline_worker:
+            # Development and e2e only: production runs workers in their own container.
+            worker = dramatiq.Worker(dramatiq.get_broker(), worker_threads=2)
+            worker.start()
         yield
+        if worker is not None:
+            worker.stop()
 
     app = FastAPI(title="Craftik API", version="0.1.0", lifespan=lifespan)
     app.state.settings = settings
@@ -48,6 +56,7 @@ def create_app(settings: Settings | None = None, redis: Redis | None = None) -> 
     api.include_router(session.router)
     api.include_router(files.router)
     api.include_router(jobs.router)
+    api.include_router(pdf.router)
     app.include_router(api)
     return app
 
