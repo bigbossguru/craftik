@@ -36,7 +36,7 @@ export const TOOLS: Tool[] = [
     title: "Фото → PDF",
     description: "Снимите документ камерой и получите ровный PDF формата A4",
     icon: ScanLine,
-    ready: false,
+    ready: true,
     accepts: "image",
   },
   {

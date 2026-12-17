@@ -14,6 +14,8 @@ const eslintConfig = defineConfig([
     "next-env.d.ts",
     // Copied from pdfjs-dist by scripts/copy-pdf-worker.mjs.
     "public/pdf.worker.min.mjs",
+    // Copied from @techstark/opencv-js by scripts/copy-opencv.mjs.
+    "public/opencv.js",
   ]),
 ]);
 

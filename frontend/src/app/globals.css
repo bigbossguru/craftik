@@ -10,6 +10,16 @@
   --color-paper: #ffffff;
   --color-stamp: #2f5bea;
   --color-seal: #c8372d;
+  /* The camera's shutter: a white flash that fades, so a shot is visible without sound. */
+  --animate-shutter: shutter 320ms ease-out forwards;
+  @keyframes shutter {
+    from {
+      opacity: 0.85;
+    }
+    to {
+      opacity: 0;
+    }
+  }
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --font-sans: var(--font-sans);

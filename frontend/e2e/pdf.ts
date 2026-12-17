@@ -26,3 +26,16 @@ export async function readText(request: APIRequestContext, href: string, page = 
   items.sort((a, b) => b.transform[5] - a.transform[5] || a.transform[4] - b.transform[4]);
   return items.map((i) => i.str).join(" ").replace(/\s+/g, " ");
 }
+
+/** Download a stored PDF and return each page's size in points, as [width, height]. */
+export async function readSizes(request: APIRequestContext, href: string) {
+  const response = await request.get(href);
+  const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  const pdf = await getDocument({ data: new Uint8Array(await response.body()) }).promise;
+  const sizes: [number, number][] = [];
+  for (let n = 1; n <= pdf.numPages; n += 1) {
+    const { width, height } = (await pdf.getPage(n)).getViewport({ scale: 1 });
+    sizes.push([Math.round(width), Math.round(height)]);
+  }
+  return sizes;
+}

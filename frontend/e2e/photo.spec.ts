@@ -1,0 +1,65 @@
+import { expect, test } from "@playwright/test";
+import path from "node:path";
+
+import { readSizes } from "./pdf";
+
+const PHOTO = path.join(__dirname, "fixtures", "doc-photo.jpg");
+const FLAT = path.join(__dirname, "fixtures", "doc-flat.jpg");
+const CAMERA = path.join(__dirname, "fixtures", "doc-camera.y4m");
+
+// Chromium films the fixture through a fake camera; WebKit gets no camera at all.
+test.use({
+  launchOptions: [
+    async ({ browserName }, use) =>
+      use(
+        browserName === "chromium"
+          ? {
+              args: [
+                "--use-fake-ui-for-media-stream",
+                "--use-fake-device-for-media-stream",
+                `--use-file-for-fake-video-capture=${CAMERA}`,
+              ],
+            }
+          : {},
+      ),
+    { scope: "worker" },
+  ],
+});
+
+test("two photos become a PDF of two A4 pages", async ({ page }) => {
+  await page.goto("/photo-to-pdf");
+  await page.getByLabel("Выбрать файлы").setInputFiles([PHOTO, FLAT]);
+  const sheets = page.getByTestId("scan-page");
+  await expect(sheets).toHaveCount(2);
+  await expect(sheets.locator("img")).toHaveCount(2, { timeout: 30_000 });
+
+  // Turning a page shows at once on its thumbnail (so nobody turns it twice by mistake).
+  const thumb = sheets.first().locator("img");
+  const before = await thumb.getAttribute("src");
+  await sheets.first().getByRole("button", { name: "Повернуть" }).click();
+  await expect(thumb).not.toHaveAttribute("src", before!, { timeout: 15_000 });
+
+  await page.getByRole("button", { name: "Создать PDF (2)" }).click();
+  const result = page.getByTestId("result-card");
+  await expect(result).toContainText("Документ.pdf", { timeout: 30_000 });
+  const href = await result.getByRole("link", { name: "Скачать" }).getAttribute("href");
+  const sizes = await readSizes(page.request, href!);
+  expect(sizes).toHaveLength(2);
+  for (const [w, h] of sizes) expect([w, h].sort()).toEqual([595, 842]);
+});
+
+test("the camera finds the sheet and takes the picture by itself", async ({ page, browserName }) => {
+  await page.goto("/photo-to-pdf");
+  await page.getByRole("button", { name: "Снять камерой" }).click();
+  if (browserName !== "chromium") {
+    // No camera, or access refused: say so and offer the gallery.
+    await expect(page.getByText("Камера недоступна")).toBeVisible();
+    await page.getByLabel("Выбрать из галереи").setInputFiles(PHOTO);
+  } else {
+    await expect(page.getByRole("button", { name: "Готово (1)" })).toBeVisible({ timeout: 30_000 });
+    await page.getByRole("button", { name: "Готово (1)" }).click();
+  }
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByTestId("scan-page")).toHaveCount(1);
+  await expect(page.getByTestId("scan-page").locator("img")).toBeVisible({ timeout: 30_000 });
+});
