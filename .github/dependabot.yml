@@ -12,6 +12,13 @@ updates:
     directory: /frontend
     schedule: { interval: weekly }
     labels: [ci]
+    ignore:
+      # Types follow the Node.js the project runs on (24); TypeScript majors wait for Next.js
+      # and typescript-eslint to support them.
+      - dependency-name: "@types/node"
+        update-types: [version-update:semver-major]
+      - dependency-name: typescript
+        update-types: [version-update:semver-major]
     groups:
       frontend: { patterns: ["*"], update-types: [minor, patch] }
   - package-ecosystem: github-actions
@@ -22,6 +29,10 @@ updates:
     directory: /backend
     schedule: { interval: weekly }
     labels: [ci]
+    ignore:
+      # The image's Python moves together with requires-python and CI (3.13), not on its own.
+      - dependency-name: python
+        update-types: [version-update:semver-major, version-update:semver-minor]
   - package-ecosystem: docker-compose
     directory: /deploy
     schedule: { interval: weekly }
