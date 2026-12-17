@@ -19,9 +19,15 @@ export default defineConfig({
   reporter: CI ? [["github"], ["html", { open: "never" }]] : "list",
   use: { baseURL: "http://localhost:3000", trace: "retain-on-failure" },
   projects: [
-    { name: "chromium-desktop", use: { ...devices["Desktop Chrome"] } },
-    { name: "webkit-iphone", use: { ...devices["iPhone 17"] } },
-    { name: "chromium-galaxy-s23", use: galaxyS23 },
+    { name: "chromium-desktop", use: { ...devices["Desktop Chrome"] }, testIgnore: /csp\.spec/ },
+    { name: "webkit-iphone", use: { ...devices["iPhone 17"] }, testIgnore: /csp\.spec/ },
+    { name: "chromium-galaxy-s23", use: galaxyS23, testIgnore: /csp\.spec/ },
+    // The built site as Cloudflare Pages serves it, with its real security headers.
+    {
+      name: "production",
+      testMatch: /csp\.spec/,
+      use: { ...devices["Desktop Chrome"], baseURL: "http://localhost:3100" },
+    },
   ],
   webServer: [
     {
@@ -32,9 +38,19 @@ export default defineConfig({
         CRAFTIK_COOKIE_SECURE: "false",
         CRAFTIK_STORAGE_DIR: "storage-e2e",
         CRAFTIK_INLINE_WORKER: "true",
+        // every test comes from the same address: the production limits would stop the run
+        CRAFTIK_RATE_OPERATIONS_PER_HOUR: "100000",
+        CRAFTIK_RATE_STEPS_PER_HOUR: "100000",
+        CRAFTIK_RATE_UPLOADS_PER_HOUR: "100000",
       },
       reuseExistingServer: !CI,
       timeout: 60_000,
+    },
+    {
+      command: "pnpm build && node e2e/static-server.mjs",
+      url: "http://localhost:3100",
+      reuseExistingServer: !CI,
+      timeout: 300_000,
     },
     {
       command: "pnpm dev",

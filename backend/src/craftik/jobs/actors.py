@@ -4,6 +4,8 @@ import hashlib
 import io
 import json
 import logging
+import threading
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import timedelta
@@ -69,7 +71,16 @@ def context() -> JobContext:
     return _context
 
 
-@dramatiq.actor(max_retries=0)
+QUICK = "pdf"
+"""PDF work a person waits for at the screen (pages, passwords, analysis, edits): seconds."""
+HEAVY = "images"
+"""Photos, GIFs and crops: heavy, so they get their own workers and never hold up QUICK."""
+
+# OpenCV would use every core for each job; jobs already run side by side.
+cv2.setNumThreads(2)
+
+
+@dramatiq.actor(max_retries=0, queue_name=QUICK)
 def checksum_file(job_id: str, file_id: str, owner_id: str) -> None:
     """Diagnostic job proving the queue end to end: SHA-256 of an uploaded file."""
     ctx = context()
@@ -137,7 +148,7 @@ def _run(kind: str, data: bytes, params: dict[str, Any]) -> bytes:
 PDF_TIME_LIMIT_MS = 120_000
 
 
-@dramatiq.actor(max_retries=0, time_limit=PDF_TIME_LIMIT_MS)
+@dramatiq.actor(max_retries=0, time_limit=PDF_TIME_LIMIT_MS, queue_name=QUICK)
 def pdf_operation(job_id: str, file_id: str, owner_id: str, kind: str) -> None:
     """Page editing and passwords. Parameters (possibly a password) come from the job store,
     never from the queue message, and nothing escapes this function: a failure is recorded
@@ -237,7 +248,7 @@ def _scan_page(
     return enhance(image, mode, strength)
 
 
-@dramatiq.actor(max_retries=0, time_limit=PDF_TIME_LIMIT_MS * 3)
+@dramatiq.actor(max_retries=0, time_limit=PDF_TIME_LIMIT_MS * 3, queue_name=HEAVY)
 def scan_operation(job_id: str, owner_id: str, kind: str) -> None:
     """Photos of documents: find the sheet, preview the result, build the A4 PDF."""
     try:
@@ -322,7 +333,7 @@ def _picture(
     return meta, open_picture(ctx.files.path(meta).read_bytes(), max_side)
 
 
-@dramatiq.actor(max_retries=0, time_limit=IMAGE_TIME_LIMIT_MS)
+@dramatiq.actor(max_retries=0, time_limit=IMAGE_TIME_LIMIT_MS, queue_name=HEAVY)
 def image_operation(job_id: str, owner_id: str, kind: str) -> None:
     """Pictures in, one file out: an animated GIF, or a ZIP of cropped pictures."""
     try:
@@ -396,3 +407,40 @@ def _image_operation(job_id: str, owner_id: str, kind: str) -> None:
         ctx.jobs.update(job_id, status=JobStatus.failed, error_code="bad_image")
         return
     ctx.jobs.update(job_id, status=JobStatus.done, progress=1.0, result_file_id=result.id)
+
+
+HEARTBEAT_S = 30
+
+
+class Heartbeat(dramatiq.Middleware):
+    """A worker checks in every 30 s for each queue it serves (key lives 2 minutes): the
+    readiness check and the monitor see a dead or missing worker within two minutes."""
+
+    def __init__(self) -> None:
+        self.stop = threading.Event()
+
+    def after_worker_boot(self, broker: dramatiq.Broker, worker: dramatiq.Worker) -> None:
+        served = worker.consumer_whitelist or broker.get_declared_queues()
+        queues = [q for q in served if "." not in q]
+        self.stop.clear()
+        self._beat(queues)
+        threading.Thread(target=self._loop, args=(queues,), daemon=True).start()
+
+    def before_worker_shutdown(self, broker: dramatiq.Broker, worker: dramatiq.Worker) -> None:
+        self.stop.set()
+
+    def _loop(self, queues: list[str]) -> None:
+        while not self.stop.wait(HEARTBEAT_S):
+            self._beat(queues)
+
+    @staticmethod
+    def _beat(queues: list[str]) -> None:
+        try:
+            redis = context().jobs.redis
+            for queue in queues:
+                redis.set(f"heartbeat:{queue}", str(int(time.time())), ex=4 * HEARTBEAT_S)
+        except Exception as error:  # Valkey away for a moment: the next beat tries again
+            log.warning("heartbeat failed: %s", type(error).__name__)
+
+
+dramatiq.get_broker().add_middleware(Heartbeat())

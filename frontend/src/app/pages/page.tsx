@@ -1,18 +1,16 @@
-"use client";
+import { ToolAbout, toolMetadata } from "@/features/tools/ToolAbout";
 
-import { Suspense } from "react";
-import { PagesEditor } from "@/features/pages/PagesEditor";
-import { ToolShell } from "@/features/tools/ToolShell";
-import { TOOLS } from "@/features/tools/tools";
+import Tool from "./Tool";
 
-const tool = TOOLS.find((t) => t.slug === "pages")!;
+export const metadata = toolMetadata("pages");
 
-export default function PagesPage() {
+export default function Page() {
   return (
-    <Suspense>
-      <ToolShell tool={tool}>
-        {(file, select) => <PagesEditor key={file.id} file={file} select={select} />}
-      </ToolShell>
-    </Suspense>
+    <>
+      <Tool />
+      <div className="mx-auto w-full max-w-6xl px-4 pb-12">
+        <ToolAbout slug="pages" />
+      </div>
+    </>
   );
 }

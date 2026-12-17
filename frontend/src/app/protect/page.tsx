@@ -1,16 +1,16 @@
-"use client";
+import { ToolAbout, toolMetadata } from "@/features/tools/ToolAbout";
 
-import { Suspense } from "react";
-import { ProtectTool } from "@/features/protect/ProtectTool";
-import { ToolShell } from "@/features/tools/ToolShell";
-import { TOOLS } from "@/features/tools/tools";
+import Tool from "./Tool";
 
-const tool = TOOLS.find((t) => t.slug === "protect")!;
+export const metadata = toolMetadata("protect");
 
-export default function ProtectPage() {
+export default function Page() {
   return (
-    <Suspense>
-      <ToolShell tool={tool}>{(file) => <ProtectTool key={file.id} file={file} />}</ToolShell>
-    </Suspense>
+    <>
+      <Tool />
+      <div className="mx-auto w-full max-w-6xl px-4 pb-12">
+        <ToolAbout slug="protect" />
+      </div>
+    </>
   );
 }

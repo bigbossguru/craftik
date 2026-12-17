@@ -211,20 +211,23 @@ craftik/
 
 ## 🚀 Быстрый старт
 
-> [!NOTE]
-> Проект на стадии проектирования — код появится после этапа «Фундамент». Ниже — планируемый способ запуска.
-
 **Требования:** Docker и Docker Compose; для разработки Python 3.13 с [uv](https://docs.astral.sh/uv/) и Node.js с pnpm.
 
 ```bash
 git clone https://github.com/bigbossguru/craftik.git
 cd craftik
 
-# Всё сразу в Docker
-docker compose -f deploy/docker-compose.yml up --build
+# Настройки: скопируйте пример и задайте хотя бы GRAFANA_ADMIN_PASSWORD
+cp deploy/.env.example deploy/.env
+
+# API, воркеры, Valkey, Prometheus и Grafana в Docker
+docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.dev.yml up -d --build
+
+# Сайт (статический в продакшене, здесь — сервер разработки с прокси к API)
+cd frontend && pnpm install && pnpm dev
 ```
 
-Приложение будет доступно по адресу `https://localhost`.
+Сайт — `http://localhost:3000`, API — `http://localhost:8000`, Grafana — `http://localhost:3001` (пользователь `admin`, пароль из `deploy/.env`; он задаётся при первом запуске Grafana и хранится в её томе).
 
 <details>
 <summary><b>Запуск для разработки</b></summary>

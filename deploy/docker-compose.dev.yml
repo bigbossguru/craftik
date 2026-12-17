@@ -3,3 +3,5 @@ services:
   api:
     environment:
       CRAFTIK_COOKIE_SECURE: "false"
+      # One developer, one address: higher limits than in production.
+      CRAFTIK_RATE_OPERATIONS_PER_HOUR: "1000"

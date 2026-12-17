@@ -7,6 +7,8 @@ x-backend: &backend
   environment:
     CRAFTIK_VALKEY_URL: redis://valkey:6379/0
     CRAFTIK_CORS_ORIGINS: ${CRAFTIK_CORS_ORIGINS:-[]}
+    # Metrics for Prometheus on this port inside the network (only the API serves them).
+    CRAFTIK_METRICS_PORT: "9100"
   volumes:
     - storage:/data/storage
   depends_on:
@@ -34,14 +36,60 @@ services:
     networks: [internal, edge]
 
   # Untrusted files are parsed here: no internet, read-only filesystem, bounded resources.
+  # Photos, GIFs and crops (queue "images"): heavy, may take minutes.
   worker:
     <<: *backend
-    command: ["dramatiq", "craftik.jobs.actors", "--processes", "2", "--threads", "2"]
+    command: ["dramatiq", "craftik.jobs.actors", "--queues", "images", "--processes", "2", "--threads", "2"]
     read_only: true
     tmpfs: [/tmp]
-    mem_limit: 1g
+    # 4 jobs side by side, a phone photo peaks at ~300 MB each (measured, docs 7.12)
+    mem_limit: 1536m
     pids_limit: 256
     networks: [internal]
+
+  # PDF pages, passwords, analysis and edits (queue "pdf"): a person waits for these at the
+  # screen, so they never queue behind photos. Same isolation as the worker above.
+  worker-pdf:
+    <<: *backend
+    command: ["dramatiq", "craftik.jobs.actors", "--queues", "pdf", "--processes", "1", "--threads", "4"]
+    read_only: true
+    tmpfs: [/tmp]
+    mem_limit: 768m
+    pids_limit: 128
+    networks: [internal]
+
+  # Monitoring (docs/FEATURES.md, «Мониторинг»): Prometheus collects the API's metrics inside
+  # the network; Grafana shows them and sends alerts. Grafana is published on localhost only:
+  # reach it through an SSH tunnel or a Cloudflare Access route, never openly.
+  prometheus:
+    image: prom/prometheus:v3.9.0
+    restart: unless-stopped
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=30d"]
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus:/prometheus
+    networks: [internal]
+
+  grafana:
+    image: grafana/grafana:12.4.0
+    restart: unless-stopped
+    depends_on: [prometheus]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD in deploy/.env}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_SMTP_ENABLED: ${GF_SMTP_ENABLED:-false}
+      GF_SMTP_HOST: ${GF_SMTP_HOST:-}
+      GF_SMTP_USER: ${GF_SMTP_USER:-}
+      GF_SMTP_PASSWORD: ${GF_SMTP_PASSWORD:-}
+      GF_SMTP_FROM_ADDRESS: ${GF_SMTP_FROM_ADDRESS:-}
+      CRAFTIK_ALERT_EMAIL: ${CRAFTIK_ALERT_EMAIL:-alerts@localhost}
+    volumes:
+      - ./monitoring/grafana:/etc/grafana/provisioning:ro
+      - grafana:/var/lib/grafana
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3001}:3000"
+    networks: [internal, edge]
 
   cleaner:
     <<: *backend
@@ -57,3 +105,5 @@ networks:
 
 volumes:
   storage:
+  prometheus:
+  grafana:

@@ -7,6 +7,7 @@ from craftik.api.deps import FileStoreDep, RedisDep
 from craftik.api.errors import ApiError
 from craftik.api.files import not_found as file_not_found
 from craftik.api.jobs import JobStarted, JobStoreDep
+from craftik.api.limits import OPERATION, STEP
 from craftik.api.owner import OwnerDep
 from craftik.jobs.actors import pdf_operation
 from craftik.pdf.analyze import DocumentStructure
@@ -67,6 +68,7 @@ def _start(
 @router.post(
     "/{file_id}/pages",
     operation_id="edit_pages",
+    dependencies=OPERATION,
     status_code=status.HTTP_202_ACCEPTED,
     response_model=JobStarted,
 )
@@ -79,6 +81,7 @@ def edit_pages(
 @router.post(
     "/{file_id}/protect",
     operation_id="protect_pdf",
+    dependencies=OPERATION,
     status_code=status.HTTP_202_ACCEPTED,
     response_model=JobStarted,
 )
@@ -91,6 +94,7 @@ def protect_pdf(
 @router.post(
     "/{file_id}/unlock",
     operation_id="unlock_pdf",
+    dependencies=OPERATION,
     status_code=status.HTTP_202_ACCEPTED,
     response_model=JobStarted,
 )
@@ -103,6 +107,7 @@ def unlock_pdf(
 @router.post(
     "/{file_id}/analyze",
     operation_id="analyze_pdf",
+    dependencies=STEP,
     status_code=status.HTTP_202_ACCEPTED,
     response_model=JobStarted,
 )
@@ -125,6 +130,7 @@ def get_structure(file_id: str, owner: OwnerDep, files: FileStoreDep, redis: Red
 @router.post(
     "/{file_id}/edit",
     operation_id="edit_pdf",
+    dependencies=OPERATION,
     status_code=status.HTTP_202_ACCEPTED,
     response_model=JobStarted,
 )
