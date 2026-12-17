@@ -108,7 +108,7 @@ Craftik — открытое веб-приложение для быстрой �
 
 **Инфраструктура**
 - Docker Compose
-- Cloudflare — Pages, HTTPS, WAF, Tunnel
+- Cloudflare — HTTPS, WAF, CDN, Tunnel
 - Dramatiq + Valkey — очередь задач
 - GitHub Actions — CI / CD
 - Playwright, Vitest, pytest
@@ -132,25 +132,26 @@ flowchart LR
 
     subgraph cf["🟠 Cloudflare"]
         direction TB
-        PAGES["📦 <b>Pages</b><br/>статика фронтенда · CDN"]
-        EDGE["🛡️ <b>Edge</b><br/>HTTPS · WAF · лимиты"]
+        EDGE["🛡️ <b>Edge</b><br/>HTTPS · WAF · лимиты · CDN"]
     end
 
     subgraph server["☁️ Сервер · Docker Compose"]
         direction TB
         TUN["🔌 <b>cloudflared</b><br/>общий контейнер сервера · вне проекта"]
+        WEB["🌍 <b>Сайт</b><br/>nginx · статика Next.js · заголовки"]
         API["⚡ <b>API</b><br/>FastAPI · Pydantic"]
         Q[("🧠 <b>Valkey</b><br/>очередь · статусы")]
         W["⚙️ <b>Воркеры</b><br/>PyMuPDF · OpenCV · Pillow · gifsicle"]
         S[("🗄️ <b>Хранилище</b><br/>автоудаление через 1 ч")]
-        TUN -- "127.0.0.1:8000" --> API
+        TUN -- "127.0.0.1:8080" --> WEB
+        WEB -- "/api" --> API
         API -- задача --> Q
         Q --> W
         W -- результат --> S
         API <-- файлы --> S
     end
 
-    PAGES -. "сайт" .-> UI
+    WEB -. "страницы" .-> UI
     UI -- "HTTPS · файлы и операции" --> EDGE
     PREP -- загрузка --> EDGE
     EDGE -- "Cloudflare Tunnel" --> TUN
@@ -162,8 +163,8 @@ flowchart LR
     classDef app fill:#dcfce7,stroke:#16a34a,stroke-width:1.5px,color:#14532d
     classDef data fill:#ede9fe,stroke:#7c3aed,stroke-width:1.5px,color:#3b0764
     class UI,VIEW,CAM,PREP browser
-    class PAGES,EDGE,TUN edge
-    class API,W app
+    class EDGE,TUN edge
+    class WEB,API,W app
     class Q,S data
     style client fill:#f8fafc,stroke:#94a3b8,stroke-dasharray:4 3,color:#334155
     style cf fill:#fff7ed,stroke:#f38020,stroke-dasharray:4 3,color:#7c2d12
@@ -218,17 +219,14 @@ craftik/
 git clone https://github.com/bigbossguru/craftik.git
 cd craftik
 
-# API, воркеры и Valkey в Docker
+# Вся платформа одной командой: сайт, API, воркеры, Valkey
 docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.dev.yml up -d --build
 
 # По желанию — мониторинг (Prometheus и Grafana): задайте GRAFANA_ADMIN_PASSWORD в deploy/.env
 # (cp deploy/.env.example deploy/.env) и добавьте к команде выше -f deploy/docker-compose.monitoring.yml
-
-# Сайт (статический в продакшене, здесь — сервер разработки с прокси к API)
-cd frontend && pnpm install && pnpm dev
 ```
 
-Сайт — `http://localhost:3000`, API — `http://localhost:8000`. С мониторингом — Grafana на `http://localhost:3001` (пользователь `admin`, пароль из `deploy/.env`; он задаётся при первом запуске Grafana и хранится в её томе).
+Сайт — `http://localhost:8080` (API на том же адресе, `/api`). Для разработки фронтенда с горячей перезагрузкой — `cd frontend && pnpm install && pnpm dev` (`http://localhost:3000`, ходит в API на `localhost:8000`, который открыт только в dev-режиме). С мониторингом — Grafana на `http://localhost:3001` (пользователь `admin`, пароль из `deploy/.env`; он задаётся при первом запуске Grafana и хранится в её томе).
 
 <details>
 <summary><b>Запуск для разработки</b></summary>

@@ -1,6 +1,9 @@
-# Local development: allow the owner cookie over plain HTTP.
+# Local development: the owner cookie over plain HTTP, and the API on localhost:8000 too (for
+# `pnpm dev` and the e2e tests; the site itself is on http://localhost:8080).
 services:
   api:
+    ports:
+      - "127.0.0.1:8000:8000"
     environment:
       CRAFTIK_COOKIE_SECURE: "false"
       # One developer, one address: higher limits than in production.

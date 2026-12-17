@@ -75,3 +75,6 @@ jobs:
         env:
           GRAFANA_ADMIN_PASSWORD: config-check-only
       - run: docker build backend
+      - run: docker build -t craftik-web frontend
+      - name: Site container serves what browsers need (types, security headers)
+        run: sh frontend/nginx/smoke.sh craftik-web

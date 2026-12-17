@@ -1,0 +1,9 @@
+node_modules
+.next
+out
+test-results
+playwright-report
+public/pdf.worker.min.mjs
+public/opencv.mjs
+public/opencv.js
+*.log

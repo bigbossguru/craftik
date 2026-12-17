@@ -9,10 +9,11 @@ const directive = (name: string, policy = csp) =>
   policy.split(";").map((d) => d.trim().split(/\s+/)).find(([n]) => n === name)!.slice(1);
 
 describe("production CSP", () => {
-  it("lets in pictures from the API, wherever the API is", () => {
-    const api = directive("connect-src").filter((s) => s.startsWith("https://"));
-    expect(api.length).toBeGreaterThan(0);
-    for (const origin of api) expect(directive("img-src")).toContain(origin);
+  it("keeps everything on the site's own origin: pages, API, previews", () => {
+    for (const name of ["default-src", "connect-src", "img-src", "script-src"]) {
+      expect(directive(name).filter((s) => /^https?:/.test(s))).toEqual([]);
+    }
+    expect(directive("connect-src")).toEqual(["'self'"]);
   });
 
   it("lets only the camera worker eval (OpenCV.js needs it), never the pages", () => {

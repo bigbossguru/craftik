@@ -22,7 +22,7 @@ export default defineConfig({
     { name: "chromium-desktop", use: { ...devices["Desktop Chrome"] }, testIgnore: /csp\.spec/ },
     { name: "webkit-iphone", use: { ...devices["iPhone 17"] }, testIgnore: /csp\.spec/ },
     { name: "chromium-galaxy-s23", use: galaxyS23, testIgnore: /csp\.spec/ },
-    // The built site as Cloudflare Pages serves it, with its real security headers.
+    // The built site as the web container serves it, with its real security headers.
     {
       name: "production",
       testMatch: /csp\.spec/,
