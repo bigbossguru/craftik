@@ -10,15 +10,19 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 COPY pyproject.toml uv.lock ./
 COPY src ./src
 RUN --mount=type=cache,target=/root/.cache/uv uv sync --locked --no-dev --no-editable
+COPY tools/fetch_fonts.py ./tools/
+RUN /app/.venv/bin/python tools/fetch_fonts.py /app/fonts
 
 FROM python:3.13-slim
 RUN useradd --system --uid 10001 --no-create-home craftik \
     && mkdir -p /data/storage \
     && chown craftik:craftik /data/storage
 COPY --from=build /app/.venv /app/.venv
+COPY --from=build /app/fonts /app/fonts
 ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
-    CRAFTIK_STORAGE_DIR=/data/storage
+    CRAFTIK_STORAGE_DIR=/data/storage \
+    CRAFTIK_FONTS_DIR=/app/fonts
 WORKDIR /app
 USER craftik
 EXPOSE 8000

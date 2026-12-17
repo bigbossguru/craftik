@@ -4,4 +4,6 @@
 .pytest_cache
 storage
 tests
+tools/corpus
+fonts
 **/__pycache__
