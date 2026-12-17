@@ -74,3 +74,13 @@ def duplicated_text_pdf() -> bytes:
     for _ in range(2):
         page.insert_text((72, 100), "Дата 16.12.2026 года", fontname="lib", fontsize=12)
     return bytes(doc.tobytes())
+
+
+@pytest.fixture
+def three_pages_pdf() -> bytes:
+    """Pages say "Page 1".."Page 3"; page 2 is already rotated by 90 degrees."""
+    doc = pymupdf.open()
+    for n in range(1, 4):
+        doc.new_page().insert_text((72, 100), f"Page {n}", fontsize=24)
+    doc[1].set_rotation(90)
+    return bytes(doc.tobytes())
