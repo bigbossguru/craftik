@@ -26,9 +26,10 @@ export async function renderPage(
   cssWidth: number,
 ): Promise<void> {
   const page = await pdf.getPage(pageNumber);
-  const base = page.getViewport({ scale: 1, rotation: 0 });
+  // The page's own /Rotate is applied here; rotations chosen by the user are added in CSS.
+  const base = page.getViewport({ scale: 1 });
   const ratio = window.devicePixelRatio || 1;
-  const viewport = page.getViewport({ scale: (cssWidth / base.width) * ratio, rotation: 0 });
+  const viewport = page.getViewport({ scale: (cssWidth / base.width) * ratio });
   canvas.width = viewport.width;
   canvas.height = viewport.height;
   canvas.style.width = `${cssWidth}px`;

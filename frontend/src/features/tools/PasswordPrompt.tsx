@@ -7,10 +7,22 @@ import { api, type FileOut } from "@/shared/api/client";
 import { runJob } from "@/shared/api/jobs";
 import { messageFor, UploadError } from "@/shared/upload/errors";
 
-type Props = { file: FileOut; onUnlocked: (file: FileOut) => void };
+type Props = {
+  file: FileOut;
+  onUnlocked: (file: FileOut) => void;
+  title?: string;
+  text?: string;
+  submitLabel?: string;
+};
 
 /** A protected PDF opened in any tool: ask for its password, unlock on the server, go on. */
-export function PasswordPrompt({ file, onUnlocked }: Props) {
+export function PasswordPrompt({
+  file,
+  onUnlocked,
+  title = "Файл защищён паролем",
+  text = `Введите пароль от «${file.name}», чтобы продолжить.`,
+  submitLabel = "Открыть файл",
+}: Props) {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -39,10 +51,9 @@ export function PasswordPrompt({ file, onUnlocked }: Props) {
       <div className="flex items-start gap-3">
         <LockKeyhole className="text-primary mt-0.5 size-6 shrink-0" aria-hidden />
         <div className="space-y-1">
-          <h2 className="font-medium">Файл защищён паролем</h2>
+          <h2 className="font-medium">{title}</h2>
           <p className="text-muted-foreground text-sm">
-            Введите пароль от «{file.name}», чтобы продолжить. Подобрать неизвестный пароль
-            Craftik не может.
+            {text} Подобрать неизвестный пароль Craftik не может.
           </p>
         </div>
       </div>
@@ -63,7 +74,7 @@ export function PasswordPrompt({ file, onUnlocked }: Props) {
         </p>
       )}
       <Button type="submit" size="lg" disabled={busy || !password} className="w-full">
-        {busy ? "Открываем…" : "Открыть файл"}
+        {busy ? "Подождите…" : submitLabel}
       </Button>
     </form>
   );
