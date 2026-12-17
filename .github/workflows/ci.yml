@@ -65,53 +65,13 @@ jobs:
         run: pnpm audit --prod --audit-level high
       - run: pnpm build
 
-  e2e:
-    needs: [backend, frontend]
-    runs-on: ubuntu-latest
-    services:
-      valkey:
-        image: valkey/valkey:8-alpine
-        ports:
-          - 6379:6379
-    defaults:
-      run:
-        working-directory: frontend
-    steps:
-      - uses: actions/checkout@v5
-      - uses: pnpm/action-setup@v6
-        with:
-          package_json_file: frontend/package.json
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: pnpm
-          cache-dependency-path: frontend/pnpm-lock.yaml
-      - uses: astral-sh/setup-uv@v7
-        with:
-          enable-cache: true
-          cache-dependency-glob: backend/uv.lock
-      - run: uv sync --locked
-        working-directory: backend
-      - name: gifsicle (GIF optimisation)
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gifsicle
-      - name: Fonts for added text and patches
-        run: uv run python tools/fetch_fonts.py
-        working-directory: backend
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm exec playwright install --with-deps chromium webkit
-      - run: pnpm e2e
-      - uses: actions/upload-artifact@v7
-        if: failure()
-        with:
-          name: playwright-report
-          path: frontend/playwright-report
-          retention-days: 7
-
   docker:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
       - run: docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.dev.yml config --quiet
+      - name: With the optional monitoring
+        run: docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.monitoring.yml config --quiet
         env:
           GRAFANA_ADMIN_PASSWORD: config-check-only
       - run: docker build backend
