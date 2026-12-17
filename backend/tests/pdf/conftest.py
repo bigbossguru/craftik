@@ -32,9 +32,8 @@ def no_unicode_doc() -> pymupdf.Document:
     return pymupdf.open("pdf", doc.tobytes())
 
 
-@pytest.fixture
-def legacy_cp1251_doc() -> pymupdf.Document:
-    """Old 1C/Delphi export: cp1251 bytes in a simple font without ToUnicode."""
+def legacy_doc(text: str, codepage: str) -> pymupdf.Document:
+    """Old exports (1C, Delphi): text bytes in a codepage, simple font without ToUnicode."""
     import io
 
     import pikepdf
@@ -48,8 +47,7 @@ def legacy_cp1251_doc() -> pymupdf.Document:
             Encoding=pikepdf.Name.WinAnsiEncoding,
         )
     )
-    text = "Дата 16.12.2026".encode("cp1251")
-    content = b"BT /F1 12 Tf 72 700 Td (" + text + b") Tj ET"
+    content = b"BT /F1 12 Tf 72 700 Td (" + text.encode(codepage) + b") Tj ET"
     page = pikepdf.Dictionary(
         Type=pikepdf.Name.Page,
         MediaBox=[0, 0, 595, 842],
@@ -60,6 +58,11 @@ def legacy_cp1251_doc() -> pymupdf.Document:
     out = io.BytesIO()
     pdf.save(out)
     return pymupdf.open("pdf", out.getvalue())
+
+
+@pytest.fixture
+def legacy_cp1251_doc() -> pymupdf.Document:
+    return legacy_doc("Дата 16.12.2026", "cp1251")
 
 
 @pytest.fixture
