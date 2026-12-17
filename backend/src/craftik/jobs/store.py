@@ -9,6 +9,9 @@ from typing import Any
 from pydantic import BaseModel
 from redis import Redis
 
+JOB_OUTCOMES_KEY = "metrics:jobs"
+"""Finished jobs counted by kind, status and error code (see craftik.api.metrics)."""
+SEP = "\x1f"
 ACTIVE_WINDOW = 600
 """Seconds a started job counts towards the owner's queue limit at most."""
 
@@ -84,8 +87,12 @@ class JobStore:
         job = self._load(job_id)
         if job is None:
             raise JobNotFound
+        finished = job.status in (JobStatus.done, JobStatus.failed)
         job = job.model_copy(update={**changes, "updated_at": datetime.now(UTC)})
         self._put(job)
+        if not finished and job.status in (JobStatus.done, JobStatus.failed):
+            outcome = SEP.join([job.kind, job.status.value, job.error_code or ""])
+            self.redis.hincrby(JOB_OUTCOMES_KEY, outcome, 1)
         return job
 
     def put_params(self, job_id: str, params: dict[str, Any]) -> None:

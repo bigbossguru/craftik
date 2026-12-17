@@ -1,0 +1,18 @@
+# Alerts go by email to CRAFTIK_ALERT_EMAIL; SMTP comes from GF_SMTP_* (deploy/.env).
+apiVersion: 1
+contactPoints:
+  - orgId: 1
+    name: craftik-email
+    receivers:
+      - uid: craftik-email
+        type: email
+        settings:
+          addresses: ${CRAFTIK_ALERT_EMAIL}
+          singleEmail: true
+policies:
+  - orgId: 1
+    receiver: craftik-email
+    group_by: [alertname]
+    group_wait: 30s
+    group_interval: 5m
+    repeat_interval: 4h

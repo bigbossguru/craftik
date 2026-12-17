@@ -4,6 +4,8 @@ import hashlib
 import io
 import json
 import logging
+import threading
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import timedelta
@@ -405,3 +407,40 @@ def _image_operation(job_id: str, owner_id: str, kind: str) -> None:
         ctx.jobs.update(job_id, status=JobStatus.failed, error_code="bad_image")
         return
     ctx.jobs.update(job_id, status=JobStatus.done, progress=1.0, result_file_id=result.id)
+
+
+HEARTBEAT_S = 30
+
+
+class Heartbeat(dramatiq.Middleware):
+    """A worker checks in every 30 s for each queue it serves (key lives 2 minutes): the
+    readiness check and the monitor see a dead or missing worker within two minutes."""
+
+    def __init__(self) -> None:
+        self.stop = threading.Event()
+
+    def after_worker_boot(self, broker: dramatiq.Broker, worker: dramatiq.Worker) -> None:
+        served = worker.consumer_whitelist or broker.get_declared_queues()
+        queues = [q for q in served if "." not in q]
+        self.stop.clear()
+        self._beat(queues)
+        threading.Thread(target=self._loop, args=(queues,), daemon=True).start()
+
+    def before_worker_shutdown(self, broker: dramatiq.Broker, worker: dramatiq.Worker) -> None:
+        self.stop.set()
+
+    def _loop(self, queues: list[str]) -> None:
+        while not self.stop.wait(HEARTBEAT_S):
+            self._beat(queues)
+
+    @staticmethod
+    def _beat(queues: list[str]) -> None:
+        try:
+            redis = context().jobs.redis
+            for queue in queues:
+                redis.set(f"heartbeat:{queue}", str(int(time.time())), ex=4 * HEARTBEAT_S)
+        except Exception as error:  # Valkey away for a moment: the next beat tries again
+            log.warning("heartbeat failed: %s", type(error).__name__)
+
+
+dramatiq.get_broker().add_middleware(Heartbeat())

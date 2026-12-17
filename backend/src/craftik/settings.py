@@ -26,6 +26,8 @@ class Settings(BaseSettings):
     rate_steps_per_hour: int = 2000
     rate_uploads_per_hour: int = 600
     max_queued_jobs: int = 20
+    metrics_port: int | None = None
+    """Prometheus metrics on this port (the API container sets 9100), inside the Docker network."""
 
 
 @lru_cache
