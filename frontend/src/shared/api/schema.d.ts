@@ -235,6 +235,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/scan/build": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Scan Build
+         * @description The A4 PDF, one page per photo, in order.
+         */
+        post: operations["scan_build"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/scan/detect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Scan Detect
+         * @description Find the sheet on a photo; the job result holds its corners (or null).
+         */
+        post: operations["scan_detect"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/scan/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Scan Preview
+         * @description One processed page, small, as a JPEG file.
+         */
+        post: operations["scan_preview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/session": {
         parameters: {
             query?: never;
@@ -259,6 +319,39 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** A4Settings */
+        A4Settings: {
+            /**
+             * Dpi
+             * @default 300
+             * @enum {integer}
+             */
+            dpi: 150 | 300;
+            /**
+             * Fit
+             * @default fit
+             * @enum {string}
+             */
+            fit: "fit" | "fill";
+            /**
+             * Margins
+             * @default narrow
+             * @enum {string}
+             */
+            margins: "none" | "narrow" | "normal";
+            /**
+             * Orientation
+             * @default auto
+             * @enum {string}
+             */
+            orientation: "auto" | "portrait" | "landscape";
+            /**
+             * Size
+             * @default normal
+             * @enum {string}
+             */
+            size: "normal" | "small";
+        };
         /** AddImage */
         AddImage: {
             /** File Id */
@@ -328,6 +421,32 @@ export interface components {
              */
             file: string;
         };
+        /** BuildIn */
+        BuildIn: {
+            /**
+             * @default {
+             *       "dpi": 300,
+             *       "fit": "fit",
+             *       "margins": "narrow",
+             *       "orientation": "auto",
+             *       "size": "normal"
+             *     }
+             */
+            a4: components["schemas"]["A4Settings"];
+            /**
+             * Mode
+             * @default color
+             * @enum {string}
+             */
+            mode: "color" | "gray" | "bw" | "original";
+            /** Pages */
+            pages: components["schemas"]["ScanPage"][];
+            /**
+             * Strength
+             * @default 0.6
+             */
+            strength: number;
+        };
         /** DeleteImage */
         DeleteImage: {
             /**
@@ -339,6 +458,11 @@ export interface components {
             page: number;
             /** Xref */
             xref: number;
+        };
+        /** DetectIn */
+        DetectIn: {
+            /** File Id */
+            file_id: string;
         };
         /** DocumentStructure */
         DocumentStructure: {
@@ -476,6 +600,33 @@ export interface components {
             /** Text */
             text: string;
         };
+        /** PreviewIn */
+        PreviewIn: {
+            /** Corners */
+            corners?: [
+                number,
+                number
+            ][] | null;
+            /** File Id */
+            file_id: string;
+            /**
+             * Mode
+             * @default color
+             * @enum {string}
+             */
+            mode: "color" | "gray" | "bw" | "original";
+            /**
+             * Rotate
+             * @default 0
+             * @enum {integer}
+             */
+            rotate: 0 | 90 | 180 | 270;
+            /**
+             * Strength
+             * @default 0.6
+             */
+            strength: number;
+        };
         /** ProtectIn */
         ProtectIn: {
             /**
@@ -511,6 +662,22 @@ export interface components {
             x: number;
             /** Y */
             y: number;
+        };
+        /** ScanPage */
+        ScanPage: {
+            /** Corners */
+            corners?: [
+                number,
+                number
+            ][] | null;
+            /** File Id */
+            file_id: string;
+            /**
+             * Rotate
+             * @default 0
+             * @enum {integer}
+             */
+            rotate: 0 | 90 | 180 | 270;
         };
         /** TextSpan */
         TextSpan: {
@@ -987,6 +1154,105 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["UnlockIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobStarted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    scan_build: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BuildIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobStarted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    scan_detect: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DetectIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobStarted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    scan_preview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreviewIn"];
             };
         };
         responses: {
