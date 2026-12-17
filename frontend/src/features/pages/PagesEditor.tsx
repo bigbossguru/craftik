@@ -39,7 +39,8 @@ export function PagesEditor({ file, select }: Props) {
 
   useEffect(() => {
     let cancelled = false;
-    openPdf(file.id)
+    const opened = openPdf(file.id);
+    opened.promise
       .then((pdf) => {
         if (cancelled) return;
         setEdits(initial(pdf.numPages));
@@ -48,6 +49,7 @@ export function PagesEditor({ file, select }: Props) {
       .catch((e) => !cancelled && setOpened({ status: isPasswordError(e) ? "password" : "broken" }));
     return () => {
       cancelled = true;
+      opened.destroy();
     };
   }, [file.id]);
 

@@ -4,8 +4,9 @@ import {
   closestCenter,
   DndContext,
   KeyboardSensor,
-  PointerSensor,
+  MouseSensor,
   TouchSensor,
+  type Announcements,
   useSensor,
   useSensors,
   type DragEndEvent,
@@ -33,10 +34,15 @@ type Props = {
 
 export function PageGrid({ pdf, pages, selected, onToggle, onMove }: Props) {
   const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    // Mouse and touch separately: a pointer sensor would grab touches before the long press.
+    useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
     // On phones a long press starts dragging, so a normal swipe still scrolls the page.
     useSensor(TouchSensor, { activationConstraint: { delay: 250, tolerance: 6 } }),
-    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+    // Space picks a page up and puts it down; Enter stays free to select the page.
+    useSensor(KeyboardSensor, {
+      coordinateGetter: sortableKeyboardCoordinates,
+      keyboardCodes: { start: ["Space"], cancel: ["Escape"], end: ["Space"] },
+    }),
   );
   const ids = pages.map((p) => p.index);
 
@@ -46,7 +52,18 @@ export function PageGrid({ pdf, pages, selected, onToggle, onMove }: Props) {
   };
 
   return (
-    <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
+    <DndContext
+      sensors={sensors}
+      collisionDetection={closestCenter}
+      onDragEnd={onDragEnd}
+      accessibility={{
+        announcements: announcements(ids),
+        screenReaderInstructions: {
+          draggable:
+            "Enter выбирает страницу. Пробел берёт страницу, стрелки перемещают, пробел ставит на место, Escape отменяет.",
+        },
+      }}
+    >
       <SortableContext items={ids} strategy={rectSortingStrategy}>
         <ol className="grid grid-cols-[repeat(auto-fill,minmax(144px,1fr))] justify-items-center gap-x-3 gap-y-5">
           {pages.map((page, position) => (
@@ -63,6 +80,18 @@ export function PageGrid({ pdf, pages, selected, onToggle, onMove }: Props) {
       </SortableContext>
     </DndContext>
   );
+}
+
+function announcements(ids: number[]): Announcements {
+  const place = (id: unknown) => ids.indexOf(Number(id)) + 1;
+  return {
+    onDragStart: ({ active }) => `Страница ${Number(active.id) + 1} взята.`,
+    onDragOver: ({ active, over }) =>
+      over ? `Страница ${Number(active.id) + 1} над местом ${place(over.id)}.` : undefined,
+    onDragEnd: ({ active, over }) =>
+      over ? `Страница ${Number(active.id) + 1} поставлена на место ${place(over.id)}.` : undefined,
+    onDragCancel: ({ active }) => `Перемещение страницы ${Number(active.id) + 1} отменено.`,
+  };
 }
 
 type PageProps = {

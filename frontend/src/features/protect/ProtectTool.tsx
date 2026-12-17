@@ -22,11 +22,15 @@ export function ProtectTool({ file }: { file: FileOut }) {
 
   useEffect(() => {
     let cancelled = false;
-    openPdf(file.id)
+    // Only asks whether the file needs a password; the document is released right away.
+    const opened = openPdf(file.id);
+    opened.promise
       .then(() => !cancelled && setMode("protect"))
-      .catch((e) => !cancelled && setMode(isPasswordError(e) ? "unlock" : "broken"));
+      .catch((e) => !cancelled && setMode(isPasswordError(e) ? "unlock" : "broken"))
+      .finally(opened.destroy);
     return () => {
       cancelled = true;
+      opened.destroy();
     };
   }, [file.id]);
 

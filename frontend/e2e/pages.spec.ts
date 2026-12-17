@@ -18,7 +18,10 @@ test("rotate, delete and reorder pages, then download the result", async ({ page
   await page.getByRole("button", { name: sheet(1) }).click();
   await page.getByRole("button", { name: "Повернуть вправо" }).click();
   await page.getByRole("button", { name: sheet(1) }).click();
-  await page.getByRole("button", { name: sheet(3) }).click();
+  // Select with the keyboard: Enter toggles selection, Space picks a page up for moving.
+  await page.getByRole("button", { name: sheet(3) }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: sheet(3) })).toHaveAttribute("aria-pressed", "true");
   await page.getByRole("button", { name: "Удалить", exact: true }).click();
   await expect(page.getByRole("button", { name: sheet(3) })).toHaveCount(0);
 
@@ -49,4 +52,51 @@ test("a protected PDF asks for its password before showing pages", async ({ page
   await page.getByLabel("Пароль").fill("1234");
   await page.getByRole("button", { name: "Открыть файл" }).click();
   await expect(page.getByRole("button", { name: sheet(5) })).toBeVisible();
+});
+
+test("on a phone, a long press and a drag move a page", async ({ page, isMobile, browserName }) => {
+  test.skip(!isMobile, "touch only");
+  // WebKit cannot construct Touch objects from a script, so touch is emulated in Chromium.
+  test.skip(browserName !== "chromium", "synthetic touch needs Chromium");
+  await page.goto("/pages");
+  await page.getByLabel("Выбрать файлы").setInputFiles(FIVE);
+  const from = page.getByRole("button", { name: sheet(3) });
+  const to = page.getByRole("button", { name: sheet(1) });
+  await expect(from).toBeVisible();
+  const a = (await from.boundingBox())!;
+  const b = (await to.boundingBox())!;
+
+  // The order a real phone uses: pointerdown first, then touchstart.
+  await from.evaluate((el, { x, y }) => {
+    const touch = new Touch({ identifier: 1, target: el, clientX: x, clientY: y });
+    el.dispatchEvent(new PointerEvent("pointerdown", {
+      pointerType: "touch", isPrimary: true, button: 0, buttons: 1, clientX: x, clientY: y, bubbles: true,
+    }));
+    el.dispatchEvent(new TouchEvent("touchstart", {
+      touches: [touch], targetTouches: [touch], changedTouches: [touch], bubbles: true, cancelable: true,
+    }));
+  }, { x: a.x + a.width / 2, y: a.y + a.height / 2 });
+  await page.waitForTimeout(400); // longer than the 250 ms long-press
+
+  const steps = 8;
+  for (let i = 1; i <= steps; i += 1) {
+    const x = a.x + a.width / 2 + ((b.x - a.x) * i) / steps;
+    const y = a.y + a.height / 2 + ((b.y - a.y) * i) / steps;
+    await from.evaluate((el, { x, y }) => {
+      const touch = new Touch({ identifier: 1, target: el, clientX: x, clientY: y });
+      // Touch events keep going to the element the touch started on.
+      el.dispatchEvent(new TouchEvent("touchmove", {
+        touches: [touch], targetTouches: [touch], changedTouches: [touch], bubbles: true, cancelable: true,
+      }));
+    }, { x, y });
+    await page.waitForTimeout(30);
+  }
+  await from.evaluate((el, { x, y }) => {
+    const touch = new Touch({ identifier: 1, target: el, clientX: x, clientY: y });
+    el.dispatchEvent(new TouchEvent("touchend", {
+      touches: [], targetTouches: [], changedTouches: [touch], bubbles: true, cancelable: true,
+    }));
+  }, { x: b.x + b.width / 2, y: b.y + b.height / 2 });
+
+  await expect(page.getByRole("button", { name: sheet(3) })).toContainText(/^1/);
 });

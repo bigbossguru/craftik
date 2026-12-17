@@ -29,8 +29,9 @@ export async function runJob(
       }
     });
     events.onerror = () => {
-      events.close();
-      reject(new UploadError("network"));
+      // A brief drop (mobile network, tunnel) is retried by the browser itself, and the
+      // server re-sends the current status on reconnect: fail only when it gives up.
+      if (events.readyState === EventSource.CLOSED) reject(new UploadError("network"));
     };
   });
   if (job.status === "failed" || !job.result_file_id) {
