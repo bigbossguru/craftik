@@ -112,6 +112,8 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - run: docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.dev.yml config --quiet
+      - name: With the optional monitoring
+        run: docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.monitoring.yml config --quiet
         env:
           GRAFANA_ADMIN_PASSWORD: config-check-only
       - run: docker build backend

@@ -217,17 +217,17 @@ craftik/
 git clone https://github.com/bigbossguru/craftik.git
 cd craftik
 
-# Настройки: скопируйте пример и задайте хотя бы GRAFANA_ADMIN_PASSWORD
-cp deploy/.env.example deploy/.env
-
-# API, воркеры, Valkey, Prometheus и Grafana в Docker
+# API, воркеры и Valkey в Docker
 docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.dev.yml up -d --build
+
+# По желанию — мониторинг (Prometheus и Grafana): задайте GRAFANA_ADMIN_PASSWORD в deploy/.env
+# (cp deploy/.env.example deploy/.env) и добавьте к команде выше -f deploy/docker-compose.monitoring.yml
 
 # Сайт (статический в продакшене, здесь — сервер разработки с прокси к API)
 cd frontend && pnpm install && pnpm dev
 ```
 
-Сайт — `http://localhost:3000`, API — `http://localhost:8000`, Grafana — `http://localhost:3001` (пользователь `admin`, пароль из `deploy/.env`; он задаётся при первом запуске Grafana и хранится в её томе).
+Сайт — `http://localhost:3000`, API — `http://localhost:8000`. С мониторингом — Grafana на `http://localhost:3001` (пользователь `admin`, пароль из `deploy/.env`; он задаётся при первом запуске Grafana и хранится в её томе).
 
 <details>
 <summary><b>Запуск для разработки</b></summary>
