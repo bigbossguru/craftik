@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import logging
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
@@ -15,7 +16,15 @@ from pydantic import TypeAdapter
 from redis import Redis
 
 from craftik.imaging.a4 import A4Settings, build_pdf
-from craftik.imaging.scan import Mode, detect_corners, enhance, load_image, warp
+from craftik.imaging.scan import (
+    DETECT_SIZE,
+    MAX_SIDE,
+    Mode,
+    detect_corners,
+    enhance,
+    load_image,
+    warp,
+)
 from craftik.jobs import broker as _broker  # noqa: F401  (configures the broker first)
 from craftik.jobs.store import JobStatus, JobStore
 from craftik.pdf import PdfOperationError, result_name
@@ -193,6 +202,8 @@ def _pdf_operation(job_id: str, file_id: str, owner_id: str, kind: str) -> None:
 SCAN_IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp", "image/heic"}
 PREVIEW_SIZE = 1400
 """Long side of a preview, in pixels."""
+PREVIEW_SOURCE = 2000
+"""Long side of the photo a preview is made from: the sheet usually fills most of it."""
 _ROTATIONS = {
     90: cv2.ROTATE_90_CLOCKWISE,
     180: cv2.ROTATE_180,
@@ -201,12 +212,17 @@ _ROTATIONS = {
 
 
 def _scan_page(
-    ctx: JobContext, owner_id: str, page: dict[str, Any], mode: Mode, strength: float
+    ctx: JobContext,
+    owner_id: str,
+    page: dict[str, Any],
+    mode: Mode,
+    strength: float,
+    max_side: int = MAX_SIDE,
 ) -> np.ndarray:
     meta = ctx.files.get(str(page["file_id"]), owner_id)
     if meta.media_type not in SCAN_IMAGE_TYPES:
         raise PdfOperationError("unsupported_type")
-    image = load_image(ctx.files.path(meta).read_bytes())
+    image = load_image(ctx.files.path(meta).read_bytes(), max_side)
     corners = page.get("corners")
     if corners:
         image = warp(image, [(float(x), float(y)) for x, y in corners])
@@ -243,13 +259,14 @@ def _scan_operation(job_id: str, owner_id: str, kind: str) -> None:
     try:
         if kind == "scan_detect":
             meta = ctx.files.get(str(params["file_id"]), owner_id)
-            corners = detect_corners(load_image(ctx.files.path(meta).read_bytes()))
+            corners = detect_corners(load_image(ctx.files.path(meta).read_bytes(), DETECT_SIZE))
             ctx.jobs.update(
                 job_id, status=JobStatus.done, progress=1.0, result={"corners": json.dumps(corners)}
             )
             return
         if kind == "scan_preview":
-            image = _scan_page(ctx, owner_id, params, mode, strength)
+            # The preview is made from a small copy: same look, a fraction of the work.
+            image = _scan_page(ctx, owner_id, params, mode, strength, PREVIEW_SOURCE)
             h, w = image.shape[:2]
             scale = min(1.0, PREVIEW_SIZE / max(h, w))
             small = cv2.resize(
@@ -263,11 +280,14 @@ def _scan_operation(job_id: str, owner_id: str, kind: str) -> None:
             )
         else:
             pages = params["pages"]
-            images = []
-            for number, page in enumerate(pages):
-                images.append(_scan_page(ctx, owner_id, page, mode, strength))
-                ctx.jobs.update(job_id, progress=0.05 + 0.85 * (number + 1) / len(pages))
-            pdf = build_pdf(images, A4Settings.model_validate(params.get("a4") or {}))
+
+            def processed() -> Iterator[np.ndarray]:
+                # One page in memory at a time: each goes into the PDF before the next is read.
+                for number, page in enumerate(pages):
+                    yield _scan_page(ctx, owner_id, page, mode, strength)
+                    ctx.jobs.update(job_id, progress=0.05 + 0.85 * (number + 1) / len(pages))
+
+            pdf = build_pdf(processed(), A4Settings.model_validate(params.get("a4") or {}))
             result = ctx.files.save(owner_id, "Документ.pdf", io.BytesIO(pdf), MAX_RESULT_BYTES)
     except PdfOperationError as error:
         ctx.jobs.update(job_id, status=JobStatus.failed, error_code=error.code)

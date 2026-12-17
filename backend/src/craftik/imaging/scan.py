@@ -28,11 +28,29 @@ SNAP = 0.15
 cannot tell the true proportions without knowing the camera."""
 
 
-def load_image(data: bytes) -> np.ndarray:
-    """JPEG, PNG, WebP or HEIC as a BGR array, turned as the camera's EXIF says."""
-    with Image.open(io.BytesIO(data)) as picture:
-        upright = ImageOps.exif_transpose(picture).convert("RGB")
-        rgb = np.asarray(upright)
+MAX_PIXELS = 50_000_000
+"""Larger pictures are refused before decoding: a few kilobytes can unpack to gigabytes."""
+MAX_SIDE = 3508
+"""Long side photos are reduced to: A4 at 300 DPI, the most a page can use."""
+
+
+class UnreadableImage(OSError):
+    """Not a picture the decoder can read, or too large to unpack."""
+
+
+def load_image(data: bytes, max_side: int = MAX_SIDE) -> np.ndarray:
+    """JPEG, PNG, WebP or HEIC as a BGR array, turned as the camera's EXIF says,
+    with the long side reduced to max_side (decoding JPEG at that size straight away)."""
+    try:
+        with Image.open(io.BytesIO(data)) as picture:
+            if picture.width * picture.height > MAX_PIXELS:
+                raise UnreadableImage("too many pixels")
+            picture.draft("RGB", (max_side, max_side))
+            upright = ImageOps.exif_transpose(picture).convert("RGB")
+            upright.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
+            rgb = np.asarray(upright)
+    except Image.DecompressionBombError as error:
+        raise UnreadableImage("too many pixels") from error
     return cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
 
 
@@ -87,7 +105,13 @@ def _paper_ratio(measured: float) -> float:
 def warp(image: np.ndarray, corners: Corners) -> np.ndarray:
     """The sheet cut out and made rectangular."""
     h, w = image.shape[:2]
-    pts = np.array([(x * w, y * h) for x, y in corners], dtype=np.float32)
+    # Corners dragged past each other are put back in order (no mirror image); corners that
+    # no longer make a four-sided sheet mean "no sheet": the whole photo.
+    raw = np.array([(x * w, y * h) for x, y in corners], dtype=np.float32)
+    hull = cv2.convexHull(raw).reshape(-1, 2)
+    if len(hull) < 4 or cv2.contourArea(hull) < 0.01 * w * h:
+        return image
+    pts = _order(hull)
     tl, tr, br, bl = pts
     width = (np.linalg.norm(tr - tl) + np.linalg.norm(br - bl)) / 2
     height = (np.linalg.norm(bl - tl) + np.linalg.norm(br - tr)) / 2
@@ -104,11 +128,16 @@ def _flatten_light(image: np.ndarray) -> np.ndarray:
     k = max(15, min(h, w) // 25) | 1
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))
     background = cv2.morphologyEx(image, cv2.MORPH_CLOSE, kernel)  # text (dark) is closed over
-    background = cv2.GaussianBlur(background, (0, 0), k / 2).astype(np.float32)
-    ratio = image.astype(np.float32) / np.maximum(background, 1)
+    background = cv2.GaussianBlur(background, (0, 0), k / 2)
+    # In place and in uint8 where possible: a page is ~9 MP, every float copy costs ~100 MB.
+    ratio = image.astype(np.float32)
+    ratio /= np.maximum(background, 1)
+    del background
     # White point: most of a document is paper, so its brightest tenth becomes near white.
-    white = float(np.percentile(ratio, 90)) or 1.0
-    return np.clip(ratio / white * 250, 0, 255).astype(np.uint8)
+    white = float(np.percentile(ratio[::4, ::4], 90)) or 1.0
+    ratio *= 250 / white
+    np.clip(ratio, 0, 255, out=ratio)
+    return ratio.astype(np.uint8)
 
 
 def _sharpen(image: np.ndarray, amount: float) -> np.ndarray:
@@ -119,13 +148,19 @@ def _sharpen(image: np.ndarray, amount: float) -> np.ndarray:
 def _sauvola(gray: np.ndarray, strength: float) -> np.ndarray:
     """Adaptive black and white that copes with uneven light."""
     window = max(15, min(gray.shape) // 40) | 1
-    g = gray.astype(np.float64)
+    g = gray.astype(np.float32)
     mean = cv2.boxFilter(g, -1, (window, window))
-    sq = cv2.boxFilter(g * g, -1, (window, window))
-    std = np.sqrt(np.maximum(sq - mean * mean, 0))
+    var = cv2.sqrBoxFilter(g, -1, (window, window))  # mean of squares
+    del g
+    var -= mean * mean
+    np.maximum(var, 0, out=var)
+    std = np.sqrt(var, out=var)
     k = 0.15 + 0.2 * strength
-    threshold = mean * (1 + k * (std / 128 - 1))
-    return np.where(g > threshold, 255, 0).astype(np.uint8)
+    # threshold = mean * (1 + k * (std / 128 - 1)), computed in place
+    std *= k / 128
+    std += 1 - k
+    std *= mean
+    return np.where(gray > std, 255, 0).astype(np.uint8)
 
 
 def enhance(image: np.ndarray, mode: Mode, strength: float) -> np.ndarray:

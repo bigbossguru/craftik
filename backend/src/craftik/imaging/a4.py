@@ -3,6 +3,7 @@
 """One A4 page per image: orientation, margins, resolution and file size."""
 
 import io
+from collections.abc import Iterable
 from typing import Literal
 
 import cv2
@@ -57,7 +58,7 @@ def _encode(image: np.ndarray, size: str) -> bytes:
     return out.getvalue()
 
 
-def build_pdf(images: list[np.ndarray], settings: A4Settings) -> bytes:
+def build_pdf(images: Iterable[np.ndarray], settings: A4Settings) -> bytes:
     doc = pymupdf.open()
     margin = MARGINS[settings.margins]
     for image in images:

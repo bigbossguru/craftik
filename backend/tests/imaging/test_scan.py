@@ -5,9 +5,10 @@ import io
 import cv2
 import numpy as np
 import pillow_heif
+import pytest
 from PIL import Image
 
-from craftik.imaging.scan import detect_corners, enhance, load_image, warp
+from craftik.imaging.scan import UnreadableImage, detect_corners, enhance, load_image, warp
 
 from .conftest import Photo, page_image
 
@@ -59,3 +60,25 @@ def test_heic_and_exif_rotation() -> None:
     Image.fromarray(rgb).save(turned, "JPEG", exif=exif)
     h, w = rgb.shape[:2]
     assert load_image(turned.getvalue()).shape[:2] == (w, h)
+
+
+def test_load_image_shrinks_large_photos_and_refuses_bombs() -> None:
+    big = io.BytesIO()
+    Image.new("RGB", (5000, 3000), "white").save(big, "JPEG")
+    assert max(load_image(big.getvalue(), max_side=3508).shape[:2]) == 3508
+
+    # A few kilobytes that would unpack to 56 megapixels.
+    bomb = io.BytesIO()
+    Image.new("L", (8000, 7000)).save(bomb, "PNG")
+    with pytest.raises(UnreadableImage):
+        load_image(bomb.getvalue())
+
+
+def test_warp_survives_crossed_and_collapsed_corners(photo: Photo) -> None:
+    ordered = warp(photo.image, photo.corners)
+    tl, tr, br, bl = photo.corners
+    crossed = warp(photo.image, [tr, tl, br, bl])  # top corners dragged past each other
+    assert crossed.shape == ordered.shape
+    assert np.array_equal(crossed, ordered)  # not a mirror image
+    collapsed = warp(photo.image, [tl, tl, br, bl])  # no area left: the whole photo is used
+    assert collapsed.shape == photo.image.shape

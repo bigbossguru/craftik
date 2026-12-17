@@ -82,3 +82,13 @@ def test_scan_refuses_foreign_or_pdf_file(client: TestClient, worker: dramatiq.W
     pdf_id = _upload(client, bytes(pdf.tobytes()), "a.pdf", "application/pdf")
     response = client.post("/api/v1/scan/build", json={"pages": [{"file_id": pdf_id}]})
     assert response.status_code == 415
+
+
+def test_picture_that_unpacks_too_large_is_refused(
+    client: TestClient, worker: dramatiq.Worker
+) -> None:
+    bomb = io.BytesIO()
+    Image.new("L", (8000, 7000)).save(bomb, "PNG")  # a few KB, 56 megapixels
+    photo = _upload(client, bomb.getvalue(), "bomb.png", "image/png")
+    job = _run(client, worker, "/api/v1/scan/preview", {"file_id": photo, "corners": None})
+    assert job["status"] == "failed" and job["error_code"] == "bad_image", job
