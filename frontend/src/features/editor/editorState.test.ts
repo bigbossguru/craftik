@@ -17,9 +17,10 @@ describe("editor state", () => {
   it("turns an edited line into the changed words only", () => {
     const line = span("г. Москва      16.12.2026  ");
     const s = editText(empty, line, "г. Москва      17.12.2026  ");
-    // Whole words, so a word is never half in the document's font and half in a substitute.
+    // Whole tokens (a date, a sum): never half in the document's font and half in a
+    // substitute, and the new value stays one piece of text for search and copy.
     expect(toRequest(s)).toEqual([
-      { op: "replace_text", page: 0, x: 90 + 15 * 6, y: 700, old: "16", text: "17" },
+      { op: "replace_text", page: 0, x: 90 + 15 * 6, y: 700, old: "16.12.2026", text: "17.12.2026" },
     ]);
   });
 

@@ -15,7 +15,15 @@ export type SpanRef = {
   char_x: number[];
 };
 
-export type TextEdit = { kind: "text"; id: string; key: string; span: SpanRef; newText: string };
+/** `error`: the server could not apply this edit at the last save (code from the report). */
+export type TextEdit = {
+  kind: "text";
+  id: string;
+  key: string;
+  span: SpanRef & { bbox: Box };
+  newText: string;
+  error?: string;
+};
 export type AddTextObject = {
   kind: "add_text";
   page: number;
@@ -32,7 +40,7 @@ export type AddImageObject = { kind: "add_image"; page: number; rect: Box; fileI
 export type DeleteImageObject = { kind: "delete_image"; page: number; xref: number; rect: Box };
 export type PatchObject = { kind: "patch"; page: number; rect: Box; text: string; size?: number };
 export type EditObject = AddTextObject | AddImageObject | DeleteImageObject | PatchObject;
-export type Edit = TextEdit | (EditObject & { id: string });
+export type Edit = TextEdit | (EditObject & { id: string; error?: string });
 
 export type EditorState = { edits: Edit[]; past: Edit[][]; future: Edit[][] };
 
@@ -47,13 +55,18 @@ const commit = (state: EditorState, edits: Edit[]): EditorState => ({
 export const spanKey = (span: SpanRef) => `${span.page}:${span.char_x[0]}:${span.y}`;
 
 /** Replace the whole text of a span; one operation per span however often it is edited. */
-export function editText(state: EditorState, span: SpanRef, newText: string): EditorState {
+export function editText(
+  state: EditorState,
+  span: SpanRef & { bbox?: Box },
+  newText: string,
+): EditorState {
   const key = spanKey(span);
   const index = state.edits.findIndex((e) => e.kind === "text" && e.key === key);
   const edits = state.edits.filter((_, i) => i !== index);
   if (newText !== span.text) {
     const id = index >= 0 ? state.edits[index].id : crypto.randomUUID();
-    edits.splice(index >= 0 ? index : edits.length, 0, { kind: "text", id, key, span, newText });
+    const ref = { ...span, bbox: span.bbox ?? ([0, 0, 0, 0] as Box) };
+    edits.splice(index >= 0 ? index : edits.length, 0, { kind: "text", id, key, span: ref, newText });
   }
   return commit(state, edits);
 }
@@ -90,7 +103,15 @@ export function redo(state: EditorState): EditorState {
   return { edits: state.future[0], past: [...state.past, state.edits], future: state.future.slice(1) };
 }
 
-const isWord = (c: string | undefined) => !!c && /[\p{L}\p{N}]/u.test(c);
+const isAlnum = (c: string | undefined) => !!c && /[\p{L}\p{N}]/u.test(c);
+const JOINERS = new Set([".", ",", "/", "-", ":"]);
+
+/** Part of a token: a letter or digit, or a joiner between two of them (16.12.2026, 1,5). */
+function inToken(text: string, i: number): boolean {
+  const c = text[i];
+  if (isAlnum(c)) return true;
+  return JOINERS.has(c) && isAlnum(text[i - 1]) && isAlnum(text[i + 1]);
+}
 
 /** The changed part of a line, widened to whole words (never empty). */
 export function changedRange(oldText: string, newText: string) {
@@ -104,8 +125,8 @@ export function changedRange(oldText: string, newText: string) {
   )
     tail++;
   let end = oldText.length - tail;
-  while (start > 0 && isWord(oldText[start - 1]) && (start === end || isWord(oldText[start]))) start--;
-  while (end < oldText.length && isWord(oldText[end]) && isWord(oldText[end - 1])) end++;
+  while (start > 0 && inToken(oldText, start - 1) && (start === end || inToken(oldText, start))) start--;
+  while (end < oldText.length && inToken(oldText, end) && inToken(oldText, end - 1)) end++;
   if (start === end) {
     if (start > 0) start--;
     else end++;
@@ -128,10 +149,19 @@ export function toRequest(state: EditorState) {
           text,
         };
       }
-      case "add_text": {
-        const { kind: _, id: __, ...rest } = e;
-        return { op: "add_text" as const, ...rest };
-      }
+      case "add_text":
+        return {
+          op: "add_text" as const,
+          page: e.page,
+          x: e.x,
+          y: e.y,
+          text: e.text,
+          size: e.size,
+          color: e.color,
+          font: e.font,
+          bold: e.bold,
+          italic: e.italic,
+        };
       case "add_image":
         return { op: "add_image" as const, page: e.page, rect: e.rect, file_id: e.fileId };
       case "delete_image":
@@ -147,3 +177,19 @@ export function toRequest(state: EditorState) {
     }
   });
 }
+
+/** A text edit the server could not apply, turned into a patch over the changed words. */
+export function textEditToPatch(edit: TextEdit): PatchObject {
+  const { start, end, text } = changedRange(edit.span.text, edit.newText);
+  const [, y0, , y1] = edit.span.bbox;
+  return {
+    kind: "patch",
+    page: edit.span.page,
+    rect: [edit.span.char_x[start], y0, edit.span.char_x[end], y1],
+    text,
+    size: edit.span.size,
+  };
+}
+
+/** Restore edits carried over from the previous save (failed ones keep their error). */
+export const withEdits = (edits: Edit[]): EditorState => ({ edits, past: [], future: [] });
