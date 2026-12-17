@@ -1,0 +1,203 @@
+# mypy: disallow-untyped-calls=False
+# (PyMuPDF is only partly typed.)
+"""Edit text inside a PDF. Every function takes PDF bytes and returns new bytes plus a
+result; when an edit cannot be verified, the original bytes come back unchanged."""
+
+import re
+import statistics
+from collections import Counter
+from dataclasses import dataclass
+from pathlib import Path
+
+import pymupdf
+
+from craftik.pdf.fonts import resolve_font
+from craftik.pdf.glyphs import Unsupported, remove_glyphs
+from craftik.pdf.structure import Rect, page_spans
+from craftik.settings import load_settings
+
+MAX_COMPRESSION = 0.05
+"""New text may be squeezed horizontally by at most 5 % to fit the old text's width."""
+
+
+@dataclass(frozen=True)
+class EditResult:
+    ok: bool
+    font_substituted: bool = False
+    compressed: float = 0.0
+    warning: str | None = None
+    error: str | None = None
+
+
+def _chars(text: str) -> Counter[str]:
+    return Counter(c for c in text if not c.isspace())
+
+
+def _rgb(color: str) -> tuple[float, float, float]:
+    return (int(color[1:3], 16) / 255, int(color[3:5], 16) / 255, int(color[5:7], 16) / 255)
+
+
+def _alias(name: str) -> str:
+    return "c" + re.sub(r"[^A-Za-z0-9]", "", name)[:24]
+
+
+def _grow(rect: pymupdf.Rect, d: float) -> pymupdf.Rect:
+    return pymupdf.Rect(rect.x0 - d, rect.y0 - d, rect.x1 + d, rect.y1 + d)
+
+
+def _still_at(page: pymupdf.Page, char: str, origin: tuple[float, float]) -> bool:
+    """Is this character still drawn at the same origin (to 0.1 pt)?"""
+    for block in page.get_text("rawdict")["blocks"]:
+        for line in block.get("lines", []):
+            for span in line["spans"]:
+                for c in span["chars"]:
+                    ox, oy = c["origin"]
+                    if c["c"] == char and abs(ox - origin[0]) < 0.1 and abs(oy - origin[1]) < 0.1:
+                        return True
+    return False
+
+
+def _remove_text(page: pymupdf.Page, rect: pymupdf.Rect) -> None:
+    """Remove only the characters under rect: lines, fills and images stay."""
+    page.add_redact_annot(rect)
+    page.apply_redactions(
+        images=pymupdf.PDF_REDACT_IMAGE_NONE,
+        graphics=pymupdf.PDF_REDACT_LINE_ART_NONE,
+        text=pymupdf.PDF_REDACT_TEXT_REMOVE,
+    )
+
+
+def replace_text(
+    pdf: bytes,
+    page_no: int,
+    span_id: str,
+    start: int,
+    end: int,
+    new_text: str,
+    fonts_dir: Path | None = None,
+) -> tuple[bytes, EditResult]:
+    """Replace characters [start, end) of a span with new_text in the same font, size,
+    colour and baseline."""
+    doc = pymupdf.open("pdf", pdf)
+    page = doc[page_no]
+    span = next((s for s in page_spans(page) if s.id == span_id), None)
+    if span is None:
+        return pdf, EditResult(ok=False, error="span_not_found")
+    if not span.editable:
+        return pdf, EditResult(ok=False, error="not_editable")
+    if not (0 <= start < end <= len(span.text)) or not new_text:
+        return pdf, EditResult(ok=False, error="bad_range")
+
+    old = span.text[start:end]
+    before = page.get_text()
+    x0, x1 = span.char_x[start][0], span.char_x[end - 1][1]
+    top, bottom = span.bbox[1], span.bbox[3]
+    try:
+        # Exact removal in the content stream: the rest of the line keeps its place.
+        removed = remove_glyphs(
+            pdf, page_no, span.char_origin[start:end], tuple(page.transformation_matrix)
+        )
+        doc = pymupdf.open("pdf", removed)
+        page = doc[page_no]
+    except Unsupported:
+        # MuPDF redaction: handles any page, but may shift text after the range.
+        inset = (bottom - top) * 0.25
+        _remove_text(page, pymupdf.Rect(x0 + 0.3, top + inset, x1 - 0.3, bottom - inset))
+
+    font = resolve_font(doc, page, span, new_text, fonts_dir)
+    alias = _alias(font.name)
+    page.insert_font(fontname=alias, fontbuffer=font.buffer)
+    width = pymupdf.Font(fontbuffer=font.buffer).text_length(new_text, fontsize=span.size)
+
+    # Trailing spaces of the span are free room; text after the range is not.
+    room = x1 - x0
+    if not span.text[end:].strip():
+        room = max(room, span.bbox[2] - x0)
+    origin = pymupdf.Point(x0, span.origin[1])
+    compressed, warning, morph = 0.0, None, None
+    if width > room:
+        needed = 1 - room / width
+        if needed <= MAX_COMPRESSION:
+            compressed = needed
+            morph = (origin, pymupdf.Matrix(1 - needed, 1))
+        else:
+            warning = "too_long"
+    page.insert_text(
+        origin,
+        new_text,
+        fontname=alias,
+        fontsize=span.size,
+        color=_rgb(span.color),
+        morph=morph,
+    )
+
+    out: bytes = doc.tobytes(deflate=True)
+    result_page = pymupdf.open("pdf", out)[page_no]
+    if _chars(result_page.get_text()) != _chars(before) - _chars(old) + _chars(new_text):
+        return pdf, EditResult(ok=False, error="verification_failed")
+    following = next((i for i in range(end, len(span.text)) if not span.text[i].isspace()), None)
+    if following is not None and not _still_at(
+        result_page, span.text[following], span.char_origin[following]
+    ):
+        return pdf, EditResult(ok=False, error="text_shifted")
+    return out, EditResult(
+        ok=True, font_substituted=font.substituted, compressed=compressed, warning=warning
+    )
+
+
+def _patch_colors(
+    page: pymupdf.Page, rect: pymupdf.Rect
+) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
+    """Background from the ring around rect, ink from the darkest pixels inside it."""
+    ring = 3
+    pix = page.get_pixmap(dpi=150, clip=_grow(rect, 2), colorspace=pymupdf.csRGB)
+    w, h, n, data = pix.width, pix.height, pix.n, pix.samples
+    border: list[tuple[int, int, int]] = []
+    inside: list[tuple[int, int, int]] = []
+    for y in range(h):
+        for x in range(w):
+            i = (y * w + x) * n
+            px = (data[i], data[i + 1], data[i + 2])
+            (border if x < ring or y < ring or x >= w - ring or y >= h - ring else inside).append(
+                px
+            )
+    bg = tuple(statistics.median(p[c] for p in border) / 255 for c in range(3))
+    dark = [p for p in inside if sum(p) < 3 * 110]
+    ink = (
+        tuple(statistics.median(p[c] for p in dark) / 255 for c in range(3)) if dark else (0, 0, 0)
+    )
+    return bg, ink  # type: ignore[return-value]
+
+
+def patch_area(
+    pdf: bytes,
+    page_no: int,
+    rect: Rect,
+    new_text: str,
+    size: float | None = None,
+    fonts_dir: Path | None = None,
+) -> tuple[bytes, EditResult]:
+    """For scans: cover the area with its own background colour and write new text on top."""
+    doc = pymupdf.open("pdf", pdf)
+    page = doc[page_no]
+    area = pymupdf.Rect(rect)
+    bg, ink = _patch_colors(page, area)
+    page.draw_rect(area, color=None, fill=bg, overlay=True)
+
+    fonts_dir = fonts_dir or load_settings().fonts_dir
+    font_file = fonts_dir / "LiberationSans-Regular.ttf"
+    size = size or area.height * 0.75
+    width = pymupdf.Font(fontfile=str(font_file)).text_length(new_text, fontsize=size)
+    if width > area.width:
+        size *= area.width / width
+    page.insert_font(fontname="cpatch", fontfile=str(font_file))
+    baseline = area.y1 - (area.height - size) / 2 - size * 0.2
+    page.insert_text(
+        (area.x0 + 0.5, baseline), new_text, fontname="cpatch", fontsize=size, color=ink
+    )
+
+    out: bytes = doc.tobytes(deflate=True)
+    found = pymupdf.open("pdf", out)[page_no].get_text(clip=_grow(area, 1))
+    if new_text not in " ".join(found.split()):
+        return pdf, EditResult(ok=False, error="verification_failed")
+    return out, EditResult(ok=True, font_substituted=True)

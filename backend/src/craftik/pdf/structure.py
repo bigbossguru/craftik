@@ -30,6 +30,8 @@ class Span(BaseModel):
     mono: bool
     char_x: list[tuple[float, float]]
     """Left and right edge of every character, for editing part of a span."""
+    char_origin: list[tuple[float, float]]
+    """Baseline origin of every character: identifies its glyph in the content stream."""
     editable: bool
     reason: str | None = None
 
@@ -73,6 +75,7 @@ def page_spans(page: pymupdf.Page) -> list[Span]:
                         serif=bool(flags & _SERIF),
                         mono=bool(flags & _MONO),
                         char_x=[(c["bbox"][0], c["bbox"][2]) for c in chars],
+                        char_origin=[tuple(c["origin"]) for c in chars],
                         editable=reason is None,
                         reason=reason,
                     )
