@@ -21,6 +21,7 @@ import { api, apiUrl, type FileOut } from "@/shared/api/client";
 import { followJob, runJob } from "@/shared/api/jobs";
 import { ensureSession } from "@/shared/api/session";
 import { messageFor, UploadError } from "@/shared/upload/errors";
+import { createLimiter } from "@/shared/limit";
 import { rejectionFor } from "@/shared/upload/limits";
 import { uploadFile } from "@/shared/upload/uploadFile";
 import { FileDropzone } from "@/features/files/FileDropzone";
@@ -48,6 +49,11 @@ const ACCEPT = "image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.hei
 
 const previewKey = (p: ScanPage, s: Settings) => JSON.stringify([p.corners, p.rotate, s.mode, s.strength]);
 
+// A phone cannot decode a hundred photos at once, and every preview is a job in the shared
+// queue: photos are prepared two at a time, previews made three at a time.
+const photoQueue = createLimiter(2);
+const previewQueue = createLimiter(3);
+
 /** Stored preview of a page with its current corners, rotation and enhancement. */
 async function makePreview(fileId: string, p: Pick<ScanPage, "corners" | "rotate">, s: Pick<Settings, "mode" | "strength">) {
   const file = await runJob(() =>
@@ -74,58 +80,79 @@ export function PhotoToPdf({ Camera }: { Camera?: ComponentType<{ onPhotos: AddP
 
   const patch = (id: string, change: Partial<ScanPage>) => setState((s) => updatePage(s, id, change));
 
-  const refresh = async (id: string) => {
-    const page = latest.current.pages.find((p) => p.id === id);
-    if (!page?.fileId) return;
-    const key = previewKey(page, latest.current.settings);
-    try {
-      const previewId = await makePreview(page.fileId, page, latest.current.settings);
-      const now = latest.current.pages.find((p) => p.id === id);
-      if (now && previewKey(now, latest.current.settings) === key) patch(id, { previewId });
-    } catch {
-      // the old preview stays; the PDF itself is built from the photo, not from previews
-    }
-  };
+  /** Preview key each page was last sent for: a page whose current key differs needs a new one. */
+  const requested = useRef(new Map<string, string>());
+
+  const refresh = (id: string) =>
+    previewQueue(async () => {
+      // Read the page when its turn comes: a slider moved meanwhile makes older requests moot.
+      const page = latest.current.pages.find((p) => p.id === id);
+      if (!page?.fileId || page.status !== "ready") return;
+      const key = previewKey(page, latest.current.settings);
+      if (requested.current.get(id) === key) return;
+      requested.current.set(id, key);
+      try {
+        const previewId = await makePreview(page.fileId, page, latest.current.settings);
+        const now = latest.current.pages.find((p) => p.id === id);
+        if (now && previewKey(now, latest.current.settings) === key) patch(id, { previewId });
+      } catch {
+        requested.current.delete(id); // the old preview stays; try again on the next change
+      }
+    });
+
+  // Any change that alters a page (settings, corners, rotation, a page becoming ready)
+  // refreshes its preview; a short pause lets the slider settle.
+  const sweep = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    if (sweep.current) return;
+    sweep.current = setTimeout(() => {
+      sweep.current = null;
+      const { pages, settings } = latest.current;
+      pages.forEach((p) => {
+        if (p.status === "ready" && requested.current.get(p.id) !== previewKey(p, settings)) void refresh(p.id);
+      });
+    }, 400);
+  });
+  useEffect(
+    () => () => {
+      clearTimeout(sweep.current ?? undefined);
+      sweep.current = null;
+    },
+    [],
+  );
 
   /** Photos from the gallery or the camera: upload, find the sheet (unless known), preview. */
   const add: AddPhotos = (files, found) => {
     setError(null);
     const room = MAX_PHOTOS - latest.current.pages.length;
     if (files.length > room) setError(`За один раз — не больше ${MAX_PHOTOS} фото.`);
-    files.slice(0, Math.max(0, room)).forEach(async (file, i) => {
+    files.slice(0, Math.max(0, room)).forEach((file, i) => {
       const id = crypto.randomUUID();
       const known = found?.[i];
       setState((s) =>
         addPage(s, { id, name: file.name, status: "uploading", localUrl: URL.createObjectURL(file), corners: known ?? null }),
       );
-      try {
-        const rejected = rejectionFor(file);
-        if (rejected) throw new UploadError(rejected);
-        await ensureSession();
-        const stored = await uploadFile(await preparePhoto(file), () => {});
-        patch(id, { fileId: stored.id, status: "detecting" });
-        let corners = known ?? null;
-        if (known === undefined) {
-          const job = await followJob(() => api.POST("/api/v1/scan/detect", { body: { file_id: stored.id } }));
-          corners = job.status === "done" ? (JSON.parse(job.result?.corners ?? "null") as Corners | null) : null;
+      void photoQueue(async () => {
+        try {
+          const rejected = rejectionFor(file);
+          if (rejected) throw new UploadError(rejected);
+          await ensureSession();
+          const stored = await uploadFile(await preparePhoto(file), () => {});
+          patch(id, { fileId: stored.id, status: "detecting" });
+          let corners = known ?? null;
+          if (known === undefined) {
+            const job = await followJob(() => api.POST("/api/v1/scan/detect", { body: { file_id: stored.id } }));
+            corners = job.status === "done" ? (JSON.parse(job.result?.corners ?? "null") as Corners | null) : null;
+          }
+          patch(id, { corners, detected: corners, status: "ready" });
+          const originalId = await makePreview(stored.id, { corners: null, rotate: 0 }, { mode: "original", strength: 0 });
+          patch(id, { originalId });
+        } catch (e) {
+          patch(id, { status: "failed", error: messageFor(e instanceof UploadError ? e.code : "") });
         }
-        patch(id, { corners, detected: corners, status: "ready" });
-        const originalId = await makePreview(stored.id, { corners: null, rotate: 0 }, { mode: "original", strength: 0 });
-        patch(id, { originalId });
-        await refresh(id);
-      } catch (e) {
-        patch(id, { status: "failed", error: messageFor(e instanceof UploadError ? e.code : "") });
-      }
+      });
     });
   };
-
-  // Enhancement settings change every preview (after a pause in moving the slider).
-  const { mode, strength } = state.settings;
-  useEffect(() => {
-    const timer = setTimeout(() => latest.current.pages.forEach((p) => p.status === "ready" && void refresh(p.id)), 600);
-    return () => clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode, strength]);
 
   const build = async () => {
     setError(null);
@@ -209,7 +236,6 @@ export function PhotoToPdf({ Camera }: { Camera?: ComponentType<{ onPhotos: AddP
           onDone={(corners) => {
             setEditing(null);
             setState((s) => updatePage(s, edited.id, { corners }));
-            setTimeout(() => void refresh(edited.id), 0);
           }}
         />
       )}

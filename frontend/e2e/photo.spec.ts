@@ -33,6 +33,12 @@ test("two photos become a PDF of two A4 pages", async ({ page }) => {
   await expect(sheets).toHaveCount(2);
   await expect(sheets.locator("img")).toHaveCount(2, { timeout: 30_000 });
 
+  // Turning a page shows at once on its thumbnail (so nobody turns it twice by mistake).
+  const thumb = sheets.first().locator("img");
+  const before = await thumb.getAttribute("src");
+  await sheets.first().getByRole("button", { name: "Повернуть" }).click();
+  await expect(thumb).not.toHaveAttribute("src", before!, { timeout: 15_000 });
+
   await page.getByRole("button", { name: "Создать PDF (2)" }).click();
   const result = page.getByTestId("result-card");
   await expect(result).toContainText("Документ.pdf", { timeout: 30_000 });
