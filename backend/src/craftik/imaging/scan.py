@@ -149,8 +149,8 @@ def _sauvola(gray: np.ndarray, strength: float) -> np.ndarray:
     """Adaptive black and white that copes with uneven light."""
     window = max(15, min(gray.shape) // 40) | 1
     g = gray.astype(np.float32)
-    mean = cv2.boxFilter(g, -1, (window, window))
-    var = cv2.sqrBoxFilter(g, -1, (window, window))  # mean of squares
+    mean: np.ndarray = cv2.boxFilter(g, -1, (window, window))
+    var: np.ndarray = cv2.sqrBoxFilter(g, -1, (window, window))  # mean of squares
     del g
     var -= mean * mean
     np.maximum(var, 0, out=var)
