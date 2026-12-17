@@ -50,3 +50,12 @@ def test_images_and_signature_flag() -> None:
     assert structure.signed
     assert not analyze((CORPUS / "word-00-contract-times-new-roman-12.pdf").read_bytes()).signed
     assert FONTS.exists()
+
+
+def test_page_size_is_the_visible_area() -> None:
+    doc = pymupdf.open()
+    page = doc.new_page(width=595, height=842)
+    page.set_cropbox(pymupdf.Rect(50, 100, 545, 742))
+    structure = analyze(bytes(doc.tobytes())).pages[0]
+    assert (structure.width, structure.height) == (495, 642)
+    assert [round(v) for v in structure.box] == [50, 100, 545, 742]

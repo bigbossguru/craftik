@@ -16,6 +16,9 @@ from craftik.pdf.glyphs import Unsupported, remove_glyphs
 from craftik.pdf.structure import Rect, page_spans
 from craftik.settings import load_settings
 
+MAX_SAMPLE_PIXELS = 200_000
+"""Pixels read to find a patch's background and ink colours."""
+
 MAX_COMPRESSION = 0.05
 """New text may be squeezed horizontally by at most 5 % to fit the old text's width."""
 
@@ -184,7 +187,13 @@ def _patch_colors(
 ) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
     """Background from the ring around rect, ink from the darkest pixels inside it."""
     ring = 3
-    pix = page.get_pixmap(dpi=150, clip=_grow(rect, 2), colorspace=pymupdf.csRGB)
+    # Pixels are sampled on the page as shown (rotation applied), at a resolution that keeps
+    # the sample small however large the area is.
+    shown = _grow(rect, 2) * page.rotation_matrix
+    dpi = max(
+        10, min(150, int(72 * (MAX_SAMPLE_PIXELS / max(shown.width * shown.height, 1)) ** 0.5))
+    )
+    pix = page.get_pixmap(dpi=dpi, clip=shown, colorspace=pymupdf.csRGB)
     w, h, n, data = pix.width, pix.height, pix.n, pix.samples
     border: list[tuple[int, int, int]] = []
     inside: list[tuple[int, int, int]] = []
@@ -214,21 +223,26 @@ def patch_area(
     """For scans: cover the area with its own background colour and write new text on top."""
     doc = pymupdf.open("pdf", pdf)
     page = doc[page_no]
-    area = pymupdf.Rect(rect)
+    area = pymupdf.Rect(rect) & page.mediabox  # never larger than the page
+    if area.is_empty:
+        return pdf, EditResult(ok=False, error="bad_request")
     bg, ink = _patch_colors(page, area)
     _remove_text(page, area)  # text under the patch (invisible OCR layer, broken fonts) goes too
     page.draw_rect(area, color=None, fill=bg, overlay=True)
 
     fonts_dir = fonts_dir or load_settings().fonts_dir
     font_file = fonts_dir / "LiberationSans-Regular.ttf"
-    size = size or area.height * 0.75
+    # Text is laid out on the page as shown, then mapped back to the page's own space.
+    shown = area * page.rotation_matrix
+    size = size or shown.height * 0.75
     width = pymupdf.Font(fontfile=str(font_file)).text_length(new_text, fontsize=size)
-    if width > area.width:
-        size *= area.width / width
+    if width > shown.width:
+        size *= shown.width / width
     page.insert_font(fontname="cpatch", fontfile=str(font_file))
-    baseline = area.y1 - (area.height - size) / 2 - size * 0.2
+    baseline = shown.y1 - (shown.height - size) / 2 - size * 0.2
+    origin = pymupdf.Point(shown.x0 + 0.5, baseline) * page.derotation_matrix
     page.insert_text(
-        (area.x0 + 0.5, baseline), new_text, fontname="cpatch", fontsize=size, color=ink
+        origin, new_text, fontname="cpatch", fontsize=size, color=ink, rotate=page.rotation
     )
 
     out: bytes = doc.tobytes(deflate=True)

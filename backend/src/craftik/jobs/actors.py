@@ -161,6 +161,7 @@ def _pdf_operation(job_id: str, file_id: str, owner_id: str, kind: str) -> None:
             report = {
                 "applied": str(len(results) - len(failed)),
                 "font_substituted": str(sum(r.ok and r.font_substituted for r in results)),
+                "too_long": str(sum(r.ok and r.warning == "too_long" for r in results)),
                 "failed": json.dumps(failed),
             }
             if len(failed) == len(results):

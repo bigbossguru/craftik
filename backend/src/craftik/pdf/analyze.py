@@ -41,7 +41,10 @@ class ImageBox(BaseModel):
 
 class PageStructure(BaseModel):
     width: float
+    """Visible area (CropBox), as PDF.js shows the page."""
     height: float
+    box: Box
+    """Visible area in PDF space: x0, y0, x1, y1."""
     rotation: int
     spans: list[TextSpan]
     images: list[ImageBox]
@@ -115,8 +118,9 @@ def analyze_page(page: pymupdf.Page) -> PageStructure:
         if info["xref"]
     ]
     return PageStructure(
-        width=_r(page.mediabox.width),
-        height=_r(page.mediabox.height),
+        width=_r(page.cropbox.width),
+        height=_r(page.cropbox.height),
+        box=tuple(_r(v) for v in page.cropbox),  # PyMuPDF reports it in PDF space already
         rotation=page.rotation,
         spans=spans,
         images=images,

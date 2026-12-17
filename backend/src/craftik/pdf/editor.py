@@ -4,13 +4,14 @@
 others still apply. Coordinates are PDF user space (see analyze.py)."""
 
 import io
+import re
 from collections import Counter
 from collections.abc import Sequence
 from typing import Annotated, Literal, cast
 
 import pikepdf
 import pymupdf
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from craftik.pdf import PdfOperationError
 from craftik.pdf._open import open_pdf
@@ -24,7 +25,11 @@ Text = Annotated[str, Field(max_length=2000)]
 TOLERANCE = 0.6
 
 
-class ReplaceText(BaseModel):
+class OpModel(BaseModel):
+    model_config = ConfigDict(allow_inf_nan=False)
+
+
+class ReplaceText(OpModel):
     """Replace `old`, starting at the character whose origin is (x, y); empty text deletes it."""
 
     op: Literal["replace_text"] = "replace_text"
@@ -35,7 +40,7 @@ class ReplaceText(BaseModel):
     text: Text
 
 
-class AddText(BaseModel):
+class AddText(OpModel):
     op: Literal["add_text"] = "add_text"
     page: int = Field(ge=0)
     x: float
@@ -49,20 +54,20 @@ class AddText(BaseModel):
     italic: bool = False
 
 
-class AddImage(BaseModel):
+class AddImage(OpModel):
     op: Literal["add_image"] = "add_image"
     page: int = Field(ge=0)
     rect: Box
     file_id: str
 
 
-class DeleteImage(BaseModel):
+class DeleteImage(OpModel):
     op: Literal["delete_image"] = "delete_image"
     page: int = Field(ge=0)
     xref: int = Field(gt=0)
 
 
-class Patch(BaseModel):
+class Patch(OpModel):
     op: Literal["patch"] = "patch"
     page: int = Field(ge=0)
     rect: Box
@@ -76,6 +81,8 @@ Op = Annotated[ReplaceText | AddText | AddImage | DeleteImage | Patch, Field(dis
 class OpResult(BaseModel):
     ok: bool
     error: str | None = None
+    warning: str | None = None
+    """too_long: the new text did not fit its place even squeezed by 5 %."""
     font_substituted: bool = False
 
 
@@ -100,7 +107,10 @@ def _replace(pdf: bytes, op: ReplaceText) -> tuple[bytes, OpResult]:
                     pdf, op.page, span.id, i, i + len(op.old), op.text, expected=op.old
                 )
                 return out, OpResult(
-                    ok=result.ok, error=result.error, font_substituted=result.font_substituted
+                    ok=result.ok,
+                    error=result.error,
+                    warning=result.warning,
+                    font_substituted=result.font_substituted,
                 )
     return pdf, OpResult(ok=False, error="stale_target")
 
@@ -112,10 +122,18 @@ def _add_text(pdf: bytes, op: AddText) -> tuple[bytes, OpResult]:
     doc = open_pdf(pdf)
     page = _page(doc, op.page)
     before = Counter(c for c in page.get_text() if not c.isspace())
-    page.insert_font(fontname="cadd", fontbuffer=font.buffer)
+    # One resource name per font: a shared name would make every added text use the first font.
+    alias = "cadd" + re.sub(r"[^A-Za-z0-9]", "", font.name)
+    page.insert_font(fontname=alias, fontbuffer=font.buffer)
     x, y = to_mupdf(page, (op.x, op.y))
     page.insert_text(
-        (x, y), op.text, fontname="cadd", fontsize=op.size, color=_rgb(op.color), lineheight=1.2
+        (x, y),
+        op.text,
+        fontname=alias,
+        fontsize=op.size,
+        color=_rgb(op.color),
+        lineheight=1.2,
+        rotate=page.rotation,  # upright as the page is shown
     )
     out: bytes = doc.tobytes(deflate=True)
     after = Counter(c for c in pymupdf.open("pdf", out)[op.page].get_text() if not c.isspace())
@@ -129,7 +147,12 @@ def _add_image(pdf: bytes, op: AddImage, images: dict[str, bytes]) -> tuple[byte
         return pdf, OpResult(ok=False, error="file_not_found")
     doc = open_pdf(pdf)
     page = _page(doc, op.page)
-    page.insert_image(rect_to_mupdf(page, op.rect), stream=images[op.file_id])
+    page.insert_image(
+        rect_to_mupdf(page, op.rect),
+        stream=images[op.file_id],
+        keep_proportion=False,  # the box already has the image's proportions on screen
+        rotate=page.rotation,  # upright as the page is shown
+    )
     out: bytes = doc.tobytes(deflate=True)
     return out, OpResult(ok=True)
 
