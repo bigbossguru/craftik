@@ -4,7 +4,7 @@ import io
 import logging
 import shutil
 import subprocess
-from collections.abc import Sequence
+from collections.abc import Iterable
 from typing import Literal
 
 import numpy as np
@@ -76,31 +76,30 @@ def _to_palette(frame: Image.Image, colors: int) -> Image.Image:
     return out
 
 
-def _sequence(frames: Sequence[Frame], settings: GifSettings) -> list[Frame]:
-    if settings.direction == "boomerang" and len(frames) > 2:
-        return [*frames, *reversed(frames[1:-1])]
-    return list(frames)
-
-
-def build_gif(frames: Sequence[Frame], settings: GifSettings) -> bytes:
-    sequence = _sequence(frames, settings)
-    size = _canvas(sequence[0][0], settings.width)
+def build_gif(frames: Iterable[Frame], settings: GifSettings) -> bytes:
+    """Frames are taken one at a time and kept only as palette images (1 byte a pixel)."""
     colors = COLORS[settings.quality]
-    # Each distinct frame is placed and reduced to a palette once (boomerang reuses them).
-    cache: dict[int, Image.Image] = {}
-    images = []
-    for picture, _ in sequence:
-        key = id(picture)
-        if key not in cache:
-            cache[key] = _to_palette(_place(picture, size, settings), colors)
-        images.append(cache[key])
-    durations = [delay or settings.delay_ms for _, delay in sequence]
+    size: tuple[int, int] | None = None
+    placed: list[Image.Image] = []
+    delays: list[int] = []
+    for picture, delay in frames:
+        size = size or _canvas(picture, settings.width)
+        placed.append(_to_palette(_place(picture, size, settings), colors))
+        delays.append(delay or settings.delay_ms)
+    order = list(range(len(placed)))
+    if settings.direction == "boomerang" and len(placed) > 2:
+        order += range(len(placed) - 2, 0, -1)  # back again, without repeating the ends
     options: dict[str, object] = {"disposal": 2}
     if settings.repeat != 1:
         options["loop"] = max(0, settings.repeat - 1)
     out = io.BytesIO()
-    images[0].save(
-        out, "GIF", save_all=True, append_images=images[1:], duration=durations, **options
+    placed[order[0]].save(
+        out,
+        "GIF",
+        save_all=True,
+        append_images=[placed[i] for i in order[1:]],
+        duration=[delays[i] for i in order],
+        **options,
     )
     return optimize(out.getvalue(), settings.quality)
 

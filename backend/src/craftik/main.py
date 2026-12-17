@@ -7,7 +7,7 @@ from fastapi import APIRouter, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from redis import Redis
 
-from craftik.api import files, health, jobs, pdf, scan, session
+from craftik.api import files, health, images, jobs, pdf, scan, session
 from craftik.api.body_limit import BodyLimitMiddleware
 from craftik.api.errors import install_error_handlers
 from craftik.jobs.store import JobStore
@@ -58,6 +58,7 @@ def create_app(settings: Settings | None = None, redis: Redis | None = None) -> 
     api.include_router(jobs.router)
     api.include_router(pdf.router)
     api.include_router(scan.router)
+    api.include_router(images.router)
     app.include_router(api)
     return app
 
