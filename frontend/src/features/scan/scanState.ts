@@ -9,7 +9,11 @@ export type ScanPage = {
   fileId?: string;
   /** Sheet corners as fractions (top-left, top-right, bottom-right, bottom-left); null = whole photo. */
   corners: Corners | null;
+  /** What automatic detection found (null: no sheet found), to go back to it. */
+  detected?: Corners | null;
   rotate: Rotation;
+  /** The photo upright (EXIF applied) as a stored JPEG, for the corner editor. */
+  originalId?: string;
   /** Processed preview (a stored JPEG), refreshed when corners, rotation or settings change. */
   previewId?: string;
   /** A local picture shown until the preview is ready. */
