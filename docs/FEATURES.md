@@ -427,7 +427,7 @@ REST, префикс `/api/v1`, схема OpenAPI генерируется ав
 | `POST /pdf/{id}/protect` · `POST /pdf/{id}/unlock` | Поставить пароль `{password, allow_print, allow_copy}` (AES-256, пароль владельца случайный) / снять известный пароль `{password}`. Ошибки задачи: `wrong_password`, `not_encrypted`, `pdf_encrypted`, `no_pages_left`, `bad_pdf`. |
 | `POST /scan/detect` | Найти углы листа на загруженном фото задачей: `{file_id}` → результат `corners` — четыре точки в долях ширины и высоты (по часовой, с левого верхнего) или `null`. |
 | `POST /scan/preview` | Предпросмотр одной страницы задачей: `{file_id, corners, rotate, mode, strength}` → новый файл `preview.jpg` (длинная сторона до 1400 px). `mode`: `color` / `gray` / `bw` / `original`, `strength` 0…1. |
-| `POST /scan/build` | Сборка PDF задачей: `{pages: [{file_id, corners, rotate}] (1–100), mode, strength, a4: {orientation, fit, margins, dpi, size}}` → `Документ.pdf`. Только свои изображения JPEG / PNG / WebP / HEIC (иначе `404 file_not_found` / `415 unsupported_type`); ошибка задачи `bad_image` — фото не читается. |
+| `POST /scan/build` | Сборка PDF задачей: `{pages: [{file_id, corners, rotate}] (1–100), mode, strength, a4: {orientation, fit, margins, dpi, size}}` → `Документ.pdf`. Только свои изображения JPEG / PNG / WebP / HEIC (иначе `404 file_not_found` / `415 unsupported_type`); ошибка задачи `bad_image` — фото не читается или больше 50 Мп. Фото уменьшаются до 3508 px по длинной стороне при чтении, PDF собирается по одной странице. |
 | `POST /gif` | Собрать GIF из кадров с параметрами (1.5). |
 | `POST /images/crop-batch` | Пакетное кадрирование (1.6), результат — ZIP. |
 | `GET /jobs/{id}` · `GET /jobs/{id}/events` | Статус задачи / поток прогресса (SSE). |
