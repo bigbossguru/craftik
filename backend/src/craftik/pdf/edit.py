@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pymupdf
 
-from craftik.pdf.fonts import resolve_font
+from craftik.pdf.fonts import can_draw, resolve_font
 from craftik.pdf.glyphs import Unsupported, remove_glyphs
 from craftik.pdf.structure import Rect, page_spans
 from craftik.settings import load_settings
@@ -103,7 +103,7 @@ def replace_text(
         return pdf, EditResult(ok=False, error="span_not_found")
     if not span.editable:
         return pdf, EditResult(ok=False, error="not_editable")
-    if not (0 <= start < end <= len(span.text)) or not new_text:
+    if not (0 <= start < end <= len(span.text)):
         return pdf, EditResult(ok=False, error="bad_range")
 
     old = span.text[start:end]
@@ -129,32 +129,37 @@ def replace_text(
         # Another copy of the text sits on the same spot (fill + stroke, fake bold).
         return pdf, EditResult(ok=False, error="duplicate_text", method=method)
 
-    font = resolve_font(doc, page, span, new_text, fonts_dir)
-    alias = _alias(font.name)
-    page.insert_font(fontname=alias, fontbuffer=font.buffer)
-    width = pymupdf.Font(fontbuffer=font.buffer).text_length(new_text, fontsize=span.size)
+    compressed, warning, substituted = 0.0, None, False
+    if new_text:  # empty new text: the range is only deleted
+        font = resolve_font(doc, page, span, new_text, fonts_dir)
+        if not can_draw(font.buffer, new_text):
+            return pdf, EditResult(ok=False, error="unsupported_chars")
+        substituted = font.substituted
+        alias = _alias(font.name)
+        page.insert_font(fontname=alias, fontbuffer=font.buffer)
+        width = pymupdf.Font(fontbuffer=font.buffer).text_length(new_text, fontsize=span.size)
 
-    # Trailing spaces of the span are free room; text after the range is not.
-    room = x1 - x0
-    if not span.text[end:].strip():
-        room = max(room, span.bbox[2] - x0)
-    origin = pymupdf.Point(x0, span.origin[1])
-    compressed, warning, morph = 0.0, None, None
-    if width > room:
-        needed = 1 - room / width
-        if needed <= MAX_COMPRESSION:
-            compressed = needed
-            morph = (origin, pymupdf.Matrix(1 - needed, 1))
-        else:
-            warning = "too_long"
-    page.insert_text(
-        origin,
-        new_text,
-        fontname=alias,
-        fontsize=span.size,
-        color=_rgb(span.color),
-        morph=morph,
-    )
+        # Trailing spaces of the span are free room; text after the range is not.
+        room = x1 - x0
+        if not span.text[end:].strip():
+            room = max(room, span.bbox[2] - x0)
+        origin = pymupdf.Point(x0, span.origin[1])
+        morph = None
+        if width > room:
+            needed = 1 - room / width
+            if needed <= MAX_COMPRESSION:
+                compressed = needed
+                morph = (origin, pymupdf.Matrix(1 - needed, 1))
+            else:
+                warning = "too_long"
+        page.insert_text(
+            origin,
+            new_text,
+            fontname=alias,
+            fontsize=span.size,
+            color=_rgb(span.color),
+            morph=morph,
+        )
 
     out: bytes = doc.tobytes(deflate=True)
     result_page = pymupdf.open("pdf", out)[page_no]
@@ -167,7 +172,7 @@ def replace_text(
         return pdf, EditResult(ok=False, error="text_shifted")
     return out, EditResult(
         ok=True,
-        font_substituted=font.substituted,
+        font_substituted=substituted,
         compressed=compressed,
         warning=warning,
         method=method,

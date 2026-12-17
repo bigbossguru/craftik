@@ -35,6 +35,8 @@ class TextSpan(BaseModel):
 
 class ImageBox(BaseModel):
     rect: Box
+    xref: int
+    """PDF object of the image: identifies it for deletion (a scan behind a logo has another)."""
 
 
 class PageStructure(BaseModel):
@@ -108,7 +110,9 @@ def analyze_page(page: pymupdf.Page) -> PageStructure:
             )
         )
     images = [
-        ImageBox(rect=rect_to_pdf(page, tuple(info["bbox"]))) for info in page.get_image_info()
+        ImageBox(rect=rect_to_pdf(page, tuple(info["bbox"])), xref=info["xref"])
+        for info in page.get_image_info(xrefs=True)
+        if info["xref"]
     ]
     return PageStructure(
         width=_r(page.mediabox.width),
