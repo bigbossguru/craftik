@@ -24,3 +24,11 @@ def test_text_without_unicode_map_not_editable(no_unicode_doc: pymupdf.Document)
     spans = page_spans(no_unicode_doc[0])
     assert spans
     assert all(not s.editable and s.reason == "no_unicode" for s in spans)
+
+
+def test_legacy_cp1251_without_unicode_map_not_editable(
+    legacy_cp1251_doc: pymupdf.Document,
+) -> None:
+    spans = page_spans(legacy_cp1251_doc[0])
+    assert spans
+    assert all(not s.editable and s.reason == "no_unicode" for s in spans)

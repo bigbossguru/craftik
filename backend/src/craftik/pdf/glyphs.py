@@ -70,8 +70,8 @@ class _Font:
 def _load_font(font: Dictionary) -> _Font:
     subtype = font.get("/Subtype")
     if subtype == Name.Type0:
-        if font.get("/Encoding") not in (Name("/Identity-H"), Name("/Identity-V")):
-            raise Unsupported("Type0 font with a non-identity CMap")
+        if font.get("/Encoding") != Name("/Identity-H"):
+            raise Unsupported("Type0 font without the horizontal identity CMap")
         desc = font.DescendantFonts[0]
         widths: dict[int, float] = {}
         w = list(desc.get("/W", []))
@@ -84,11 +84,15 @@ def _load_font(font: Dictionary) -> _Font:
                 i += 2
             else:
                 last, same = int(w[i + 1]), float(w[i + 2])
+                if not 0 <= first <= last <= 0xFFFF:
+                    raise Unsupported("CID range out of bounds in /W")
                 for code in range(first, last + 1):
                     widths[code] = same
                 i += 3
         return _Font(two_byte=True, widths=widths, default=float(desc.get("/DW", 1000)))
     if subtype in (Name.TrueType, Name.Type1, Name("/MMType1")):
+        if "/Widths" not in font:
+            raise Unsupported("simple font without /Widths (standard 14 font)")
         first = int(font.get("/FirstChar", 0))
         widths = {first + k: float(v) for k, v in enumerate(font.get("/Widths", []))}
         missing = 0.0
@@ -266,6 +270,20 @@ def remove_glyphs(
     """Remove the glyphs whose origins (page coordinates, as MuPDF reports them) are given,
     keeping every other glyph in place. to_page maps PDF user space to page coordinates.
     Raises Unsupported if the page cannot be handled or not every glyph was found."""
+    try:
+        return _remove(pdf, page_no, origins, to_page)
+    except Unsupported:
+        raise
+    except Exception as error:  # malformed PDFs: never let them escape as crashes
+        raise Unsupported(f"{type(error).__name__}: {error}") from error
+
+
+def _remove(
+    pdf: bytes,
+    page_no: int,
+    origins: Sequence[tuple[float, float]],
+    to_page: Matrix,
+) -> bytes:
     with pikepdf.open(io.BytesIO(pdf)) as doc:
         page = doc.pages[page_no]
         resources = cast(Dictionary, page.obj.get("/Resources", Dictionary()))

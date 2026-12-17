@@ -30,3 +30,44 @@ def no_unicode_doc() -> pymupdf.Document:
     for xref, *_ in doc[0].get_fonts():
         doc.xref_set_key(xref, "ToUnicode", "null")
     return pymupdf.open("pdf", doc.tobytes())
+
+
+@pytest.fixture
+def legacy_cp1251_doc() -> pymupdf.Document:
+    """Old 1C/Delphi export: cp1251 bytes in a simple font without ToUnicode."""
+    import io
+
+    import pikepdf
+
+    pdf = pikepdf.new()
+    font = pdf.make_indirect(
+        pikepdf.Dictionary(
+            Type=pikepdf.Name.Font,
+            Subtype=pikepdf.Name.Type1,
+            BaseFont=pikepdf.Name.Helvetica,
+            Encoding=pikepdf.Name.WinAnsiEncoding,
+        )
+    )
+    text = "Дата 16.12.2026".encode("cp1251")
+    content = b"BT /F1 12 Tf 72 700 Td (" + text + b") Tj ET"
+    page = pikepdf.Dictionary(
+        Type=pikepdf.Name.Page,
+        MediaBox=[0, 0, 595, 842],
+        Resources=pikepdf.Dictionary(Font=pikepdf.Dictionary(F1=font)),
+        Contents=pdf.make_stream(content),
+    )
+    pdf.pages.append(pikepdf.Page(page))
+    out = io.BytesIO()
+    pdf.save(out)
+    return pymupdf.open("pdf", out.getvalue())
+
+
+@pytest.fixture
+def duplicated_text_pdf() -> bytes:
+    """The same line drawn twice at the same place (fill + stroke pass, fake bold)."""
+    doc = pymupdf.open()
+    page = doc.new_page()
+    page.insert_font(fontname="lib", fontfile=str(FONTS / "LiberationSans-Regular.ttf"))
+    for _ in range(2):
+        page.insert_text((72, 100), "Дата 16.12.2026 года", fontname="lib", fontsize=12)
+    return bytes(doc.tobytes())

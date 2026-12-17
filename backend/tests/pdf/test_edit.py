@@ -73,3 +73,43 @@ def test_edit_after_graphics_state_restore() -> None:
     out, result = replace_text(pdf, 0, span_id, start, end, "16.01.2027")
     assert result.ok, result.error
     assert "16.01.2027" in _text(out)
+
+
+def test_duplicated_text_is_not_half_replaced(duplicated_text_pdf: bytes) -> None:
+    span_id, start, end = _target(duplicated_text_pdf, "16.12.2026")
+    out, result = replace_text(duplicated_text_pdf, 0, span_id, start, end, "17.12.2026")
+    assert not result.ok or "16.12.2026" not in _text(out)
+
+
+def test_patch_removes_text_under_it() -> None:
+    pdf = (CORPUS / "word-00-contract-times-new-roman-12.pdf").read_bytes()
+    out, result = patch_area(pdf, 0, (258, 97, 316, 113), "17.12.2026")
+    assert result.ok, result.error
+    assert "16.12.2026" not in _text(out)
+    assert "17.12.2026" in _text(out)
+
+
+def test_stale_target_is_rejected() -> None:
+    pdf = (CORPUS / "chromium-00-arial.pdf").read_bytes()
+    span_id, start, end = _target(pdf, "16.12.2026")
+    out, result = replace_text(pdf, 0, span_id, start, end, "17.12.2026", expected="01.01.2000")
+    assert result.error == "stale_target"
+    assert out == pdf
+
+
+def test_malformed_font_widths_do_not_raise() -> None:
+    import io
+
+    import pikepdf
+
+    pdf = (CORPUS / "chromium-00-arial.pdf").read_bytes()
+    with pikepdf.open(io.BytesIO(pdf)) as doc:
+        for font in doc.pages[0].Resources.Font.values():
+            if font.Subtype == pikepdf.Name.Type0:
+                font.DescendantFonts[0].W = pikepdf.Array([1])
+        buf = io.BytesIO()
+        doc.save(buf)
+    broken = buf.getvalue()
+    span_id, start, end = _target(broken, "16.12.2026")
+    _, result = replace_text(broken, 0, span_id, start, end, "17.12.2026")
+    assert result.ok or result.error is not None

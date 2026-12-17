@@ -19,16 +19,18 @@ from datetime import date, timedelta
 from pathlib import Path
 
 import pymupdf
+from PIL import Image, ImageChops, ImageDraw
 
 from craftik.pdf.edit import replace_text
 from craftik.pdf.structure import Span, page_spans
 
 TARGET = 0.85
 DPI = 150
-PIXEL_TOLERANCE = 48
-"""Per-channel difference treated as anti-aliasing noise, not a change."""
-MAX_DIFF = 0.001
-"""Share of differing pixels outside the edited area still counted as "no visual defect"."""
+PIXEL_TOLERANCE = 96
+"""Grey-level difference treated as anti-aliasing noise; lost ink or a missing line is ~255."""
+MAX_DIFF_PIXELS = 30
+"""Differing pixels (150 DPI) outside the edited area still counted as "no visual defect":
+a missing word or a 1 pt line segment is far above this."""
 MARGIN = 2.0
 
 SURNAMES = {
@@ -55,7 +57,9 @@ class Case:
     new: str
     ok: bool
     font_substituted: bool
-    visual_diff: float
+    visual_diff: int
+    """Pixels that differ outside the edited area."""
+    method: str | None
     error: str | None
 
 
@@ -94,27 +98,35 @@ def _new_text_rect(page: pymupdf.Page, near: pymupdf.Rect, text: str) -> pymupdf
     return near
 
 
-def visual_diff(before: pymupdf.Page, after: pymupdf.Page, exclude: pymupdf.Rect) -> float:
-    """Share of pixels that differ outside `exclude`."""
-    a = before.get_pixmap(dpi=DPI, colorspace=pymupdf.csRGB)
-    b = after.get_pixmap(dpi=DPI, colorspace=pymupdf.csRGB)
-    if (a.width, a.height) != (b.width, b.height):
-        return 1.0
+def _gray(page: pymupdf.Page) -> Image.Image:
+    pix = page.get_pixmap(dpi=DPI, colorspace=pymupdf.csRGB)
+    return Image.frombytes("RGB", (pix.width, pix.height), pix.samples).convert("L")
+
+
+def visual_diff(before: pymupdf.Page, after: pymupdf.Page, exclude: pymupdf.Rect) -> int:
+    """Number of pixels that differ outside `exclude`.
+
+    A pixel counts only if no pixel within 1 px horizontally in the other rendering matches
+    it: renderers snap glyphs to the pixel grid, so a sub-0.1 pt shift (checked separately)
+    is not a visual defect, while a missing word or line segment still is."""
+    a, b = _gray(before), _gray(after)
+    if a.size != b.size:
+        return a.width * a.height
+    diff = ImageChops.difference(a, b)
+    for dx in (-1, 1):
+        diff = ImageChops.darker(diff, ImageChops.difference(ImageChops.offset(a, dx, 0), b))
+    mask = diff.point(lambda v: 255 if v > PIXEL_TOLERANCE else 0)
     scale = DPI / 72
-    ex0, ey0 = int((exclude.x0 - MARGIN) * scale), int((exclude.y0 - MARGIN) * scale)
-    ex1, ey1 = int((exclude.x1 + MARGIN) * scale) + 1, int((exclude.y1 + MARGIN) * scale) + 1
-    sa, sb, n, w = a.samples, b.samples, a.n, a.width
-    differing = 0
-    for i in range(0, len(sa), n):
-        if (
-            abs(sa[i] - sb[i]) > PIXEL_TOLERANCE
-            or abs(sa[i + 1] - sb[i + 1]) > PIXEL_TOLERANCE
-            or abs(sa[i + 2] - sb[i + 2]) > PIXEL_TOLERANCE
-        ):
-            x, y = (i // n) % w, (i // n) // w
-            if not (ex0 <= x <= ex1 and ey0 <= y <= ey1):
-                differing += 1
-    return float(differing) / float(a.width * a.height)
+    ImageDraw.Draw(mask).rectangle(
+        [
+            int((exclude.x0 - MARGIN) * scale),
+            int((exclude.y0 - MARGIN) * scale),
+            int((exclude.x1 + MARGIN) * scale) + 1,
+            int((exclude.y1 + MARGIN) * scale) + 1,
+        ],
+        fill=0,
+    )
+    return mask.histogram()[255]
 
 
 def evaluate_document(path: Path) -> list[Case]:
@@ -124,18 +136,34 @@ def evaluate_document(path: Path) -> list[Case]:
     for page_no in range(original.page_count):
         page = original[page_no]
         for span in page_spans(page):
-            if not span.editable:
-                continue
             for kind, start, end, new in candidates(span.text):
+                if not span.editable:
+                    # Counted as a failure: the user would have to fall back to a patch.
+                    cases.append(
+                        Case(
+                            path.name,
+                            page_no,
+                            span.id,
+                            kind,
+                            span.text[start:end],
+                            new,
+                            False,
+                            False,
+                            0,
+                            None,
+                            f"not_editable:{span.reason}",
+                        )
+                    )
+                    continue
                 out, result = replace_text(pdf, page_no, span.id, start, end, new)
-                diff = 1.0
+                diff = 0
                 if result.ok:
                     after = pymupdf.open("pdf", out)[page_no]
                     old_rect = _range_rect(span, start, end)
                     edited = old_rect | _new_text_rect(after, old_rect, new)
                     diff = visual_diff(page, after, edited)
                 error = result.error
-                if error is None and diff > MAX_DIFF:
+                if error is None and diff > MAX_DIFF_PIXELS:
                     error = "visual_defect"
                 cases.append(
                     Case(
@@ -147,7 +175,8 @@ def evaluate_document(path: Path) -> list[Case]:
                         new=new,
                         ok=error is None,
                         font_substituted=result.font_substituted,
-                        visual_diff=round(diff, 6),
+                        visual_diff=diff,
+                        method=result.method,
                         error=error,
                     )
                 )
@@ -163,7 +192,7 @@ def report(cases: list[Case]) -> str:
         ok = sum(c.ok for c in group)
         return f"{ok}/{len(group)} ({ok / len(group):.0%})" if group else "—"
 
-    lines = ["| Группа | Успешно | Замена шрифта |", "|---|---|---|"]
+    lines = ["| Группа | Успешно | Замена шрифта | Запасной путь |", "|---|---|---|---|"]
     groups: dict[str, list[Case]] = defaultdict(list)
     for c in cases:
         groups[f"источник: {_source(c.file)}"].append(c)
@@ -171,8 +200,11 @@ def report(cases: list[Case]) -> str:
     for name in sorted(groups):
         group = groups[name]
         substituted = sum(c.font_substituted for c in group if c.ok)
-        lines.append(f"| {name} | {rate(group)} | {substituted} |")
-    lines.append(f"| **Всего** | **{rate(cases)}** | {sum(c.font_substituted for c in cases)} |")
+        fallback = sum(c.method == "redaction" for c in group)
+        lines.append(f"| {name} | {rate(group)} | {substituted} | {fallback} |")
+    substituted = sum(c.font_substituted for c in cases if c.ok)
+    fallback = sum(c.method == "redaction" for c in cases)
+    lines.append(f"| **Всего** | **{rate(cases)}** | {substituted} | {fallback} |")
     failures = [c for c in cases if not c.ok]
     if failures:
         lines += [
@@ -183,7 +215,7 @@ def report(cases: list[Case]) -> str:
         for c in failures:
             lines.append(
                 f"| {c.file} | {c.page + 1} | {c.kind} | {c.old} → {c.new} | {c.error} "
-                f"| {c.visual_diff:.4f} |"
+                f"| {c.visual_diff} |"
             )
     return "\n".join(lines) + "\n"
 

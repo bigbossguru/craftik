@@ -36,10 +36,20 @@ class Span(BaseModel):
     reason: str | None = None
 
 
+def _looks_like_mojibake(text: str) -> bool:
+    """cp1251 bytes read as Latin-1 (old 1C / Delphi exports without ToUnicode): most letters
+    fall in U+00C0..U+00FF, which real text in any language never does."""
+    letters = [c for c in text if c.isalpha()]
+    accented = [c for c in letters if "\u00c0" <= c <= "\u00ff"]
+    return len(accented) >= 3 and len(accented) * 2 >= len(letters)
+
+
 def _reason(text: str, line: dict[str, Any], span: dict[str, Any]) -> str | None:
     """Why a span cannot be edited as text, or None if it can."""
     if "\ufffd" in text or any(ord(c) < 0x20 and c not in "\t\n" for c in text):
         return "no_unicode"  # the font has no reliable map from glyphs to characters
+    if _looks_like_mojibake(text):
+        return "no_unicode"
     if tuple(round(v, 3) for v in line["dir"]) != (1.0, 0.0):
         return "rotated"
     if span.get("alpha", 255) == 0:

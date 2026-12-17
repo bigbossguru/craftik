@@ -27,6 +27,8 @@ class EditResult:
     compressed: float = 0.0
     warning: str | None = None
     error: str | None = None
+    method: str | None = None
+    """How the old text was removed: "content" (exact) or "redaction" (fallback)."""
 
 
 def _chars(text: str) -> Counter[str]:
@@ -43,6 +45,20 @@ def _alias(name: str) -> str:
 
 def _grow(rect: pymupdf.Rect, d: float) -> pymupdf.Rect:
     return pymupdf.Rect(rect.x0 - d, rect.y0 - d, rect.x1 + d, rect.y1 + d)
+
+
+def _drawn_at(page: pymupdf.Page, text: str, origins: list[tuple[float, float]]) -> bool:
+    """Is any of these characters still drawn at its old origin?"""
+    wanted = [(c, x, y) for c, (x, y) in zip(text, origins, strict=True) if not c.isspace()]
+    for block in page.get_text("rawdict")["blocks"]:
+        for line in block.get("lines", []):
+            for span in line["spans"]:
+                for c in span["chars"]:
+                    ox, oy = c["origin"]
+                    for char, x, y in wanted:
+                        if c["c"] == char and abs(ox - x) < 0.3 and abs(oy - y) < 0.3:
+                            return True
+    return False
 
 
 def _still_at(page: pymupdf.Page, char: str, origin: tuple[float, float]) -> bool:
@@ -75,9 +91,11 @@ def replace_text(
     end: int,
     new_text: str,
     fonts_dir: Path | None = None,
+    expected: str | None = None,
 ) -> tuple[bytes, EditResult]:
     """Replace characters [start, end) of a span with new_text in the same font, size,
-    colour and baseline."""
+    colour and baseline. `expected` is the old text the caller saw: span ids change after
+    an edit, so a mismatch means the target is stale and nothing is changed."""
     doc = pymupdf.open("pdf", pdf)
     page = doc[page_no]
     span = next((s for s in page_spans(page) if s.id == span_id), None)
@@ -89,6 +107,8 @@ def replace_text(
         return pdf, EditResult(ok=False, error="bad_range")
 
     old = span.text[start:end]
+    if expected is not None and old != expected:
+        return pdf, EditResult(ok=False, error="stale_target")
     before = page.get_text()
     x0, x1 = span.char_x[start][0], span.char_x[end - 1][1]
     top, bottom = span.bbox[1], span.bbox[3]
@@ -99,10 +119,15 @@ def replace_text(
         )
         doc = pymupdf.open("pdf", removed)
         page = doc[page_no]
+        method = "content"
     except Unsupported:
         # MuPDF redaction: handles any page, but may shift text after the range.
         inset = (bottom - top) * 0.25
         _remove_text(page, pymupdf.Rect(x0 + 0.3, top + inset, x1 - 0.3, bottom - inset))
+        method = "redaction"
+    if _drawn_at(page, old, span.char_origin[start:end]):
+        # Another copy of the text sits on the same spot (fill + stroke, fake bold).
+        return pdf, EditResult(ok=False, error="duplicate_text", method=method)
 
     font = resolve_font(doc, page, span, new_text, fonts_dir)
     alias = _alias(font.name)
@@ -141,7 +166,11 @@ def replace_text(
     ):
         return pdf, EditResult(ok=False, error="text_shifted")
     return out, EditResult(
-        ok=True, font_substituted=font.substituted, compressed=compressed, warning=warning
+        ok=True,
+        font_substituted=font.substituted,
+        compressed=compressed,
+        warning=warning,
+        method=method,
     )
 
 
@@ -182,6 +211,7 @@ def patch_area(
     page = doc[page_no]
     area = pymupdf.Rect(rect)
     bg, ink = _patch_colors(page, area)
+    _remove_text(page, area)  # text under the patch (invisible OCR layer, broken fonts) goes too
     page.draw_rect(area, color=None, fill=bg, overlay=True)
 
     fonts_dir = fonts_dir or load_settings().fonts_dir
