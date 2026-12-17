@@ -1,15 +1,20 @@
 """Background job actors. Run the worker with `dramatiq craftik.jobs.actors`."""
 
 import hashlib
+import io
 import logging
 from dataclasses import dataclass
 from datetime import timedelta
+from typing import Any
 
 import dramatiq
 from redis import Redis
 
 from craftik.jobs import broker as _broker  # noqa: F401  (configures the broker first)
 from craftik.jobs.store import JobStatus, JobStore
+from craftik.pdf import PdfOperationError, result_name
+from craftik.pdf.pages import edit_pages
+from craftik.pdf.protect import protect, unlock
 from craftik.settings import load_settings
 from craftik.storage.files import CHUNK_SIZE, FileNotFound, FileStore
 
@@ -65,3 +70,69 @@ def checksum_file(job_id: str, file_id: str, owner_id: str) -> None:
     ctx.jobs.update(
         job_id, status=JobStatus.done, progress=1.0, result={"sha256": digest.hexdigest()}
     )
+
+
+MAX_RESULT_BYTES = 4 * load_settings().max_upload_bytes
+"""A result may be a little larger than its input (e.g. after decryption)."""
+
+SUFFIXES = {"pages": "_edited", "protect": "_protected", "unlock": "_unlocked"}
+
+
+def _run(kind: str, data: bytes, params: dict[str, Any]) -> bytes:
+    if kind == "pages":
+        return edit_pages(
+            data, [(int(p["index"]), int(p.get("rotate", 0))) for p in params["pages"]]
+        )
+    if kind == "protect":
+        return protect(
+            data,
+            str(params["password"]),
+            allow_print=bool(params["allow_print"]),
+            allow_copy=bool(params["allow_copy"]),
+        )
+    if kind == "unlock":
+        return unlock(data, str(params["password"]))
+    raise PdfOperationError("bad_request")
+
+
+PDF_TIME_LIMIT_MS = 120_000
+
+
+@dramatiq.actor(max_retries=0, time_limit=PDF_TIME_LIMIT_MS)
+def pdf_operation(job_id: str, file_id: str, owner_id: str, kind: str) -> None:
+    """Page editing and passwords. Parameters (possibly a password) come from the job store,
+    never from the queue message, and nothing escapes this function: a failure is recorded
+    on the job instead of reaching Dramatiq's logs and dead-letter queue."""
+    try:
+        _pdf_operation(job_id, file_id, owner_id, kind)
+    except BaseException as error:
+        log.error("pdf job %s (%s) aborted: %s", job_id, kind, type(error).__name__)
+        try:
+            context().jobs.update(job_id, status=JobStatus.failed, error_code="internal_error")
+        except Exception:
+            log.error("pdf job %s: could not record the failure", job_id)
+        if isinstance(error, KeyboardInterrupt | SystemExit):
+            raise
+
+
+def _pdf_operation(job_id: str, file_id: str, owner_id: str, kind: str) -> None:
+    ctx = context()
+    params = ctx.jobs.take_params(job_id)
+    if params is None:
+        ctx.jobs.update(job_id, status=JobStatus.failed, error_code="internal_error")
+        return
+    ctx.jobs.update(job_id, status=JobStatus.running, progress=0.1)
+    try:
+        meta = ctx.files.get(file_id, owner_id)
+        out = _run(kind, ctx.files.path(meta).read_bytes(), params)
+        ctx.jobs.update(job_id, progress=0.9)
+        result = ctx.files.save(
+            owner_id, result_name(meta.name, SUFFIXES[kind]), io.BytesIO(out), MAX_RESULT_BYTES
+        )
+    except PdfOperationError as error:
+        ctx.jobs.update(job_id, status=JobStatus.failed, error_code=error.code)
+        return
+    except FileNotFound:
+        ctx.jobs.update(job_id, status=JobStatus.failed, error_code="file_not_found")
+        return
+    ctx.jobs.update(job_id, status=JobStatus.done, progress=1.0, result_file_id=result.id)

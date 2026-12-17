@@ -17,6 +17,7 @@ class Settings(BaseSettings):
     cleanup_interval_seconds: int = 300
     broker: Literal["redis", "stub"] = "redis"
     fonts_dir: Path = Path("fonts")
+    inline_worker: bool = False
 
 
 @lru_cache

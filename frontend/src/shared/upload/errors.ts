@@ -9,6 +9,11 @@ const MESSAGES: Record<string, string> = {
   unsupported_type: "Этот тип файла не поддерживается",
   file_not_found: "Файл уже удалён",
   network: "Нет соединения с сервером",
+  wrong_password: "Неверный пароль",
+  pdf_encrypted: "Файл защищён паролем",
+  not_encrypted: "На файле нет пароля",
+  no_pages_left: "Нельзя удалить все страницы",
+  bad_pdf: "Файл повреждён или это не PDF",
 };
 
 export function messageFor(code: string): string {
