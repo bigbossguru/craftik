@@ -14,6 +14,10 @@ COPY tools/fetch_fonts.py ./tools/
 RUN /app/.venv/bin/python tools/fetch_fonts.py /app/fonts
 
 FROM python:3.13-slim
+# gifsicle optimises GIFs from the GIF maker (without it they are just larger).
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends gifsicle \
+    && rm -rf /var/lib/apt/lists/*
 RUN useradd --system --uid 10001 --no-create-home craftik \
     && mkdir -p /data/storage \
     && chown craftik:craftik /data/storage

@@ -22,6 +22,7 @@ jobs:
         with:
           enable-cache: true
           cache-dependency-glob: backend/uv.lock
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gifsicle
       - run: uv sync --locked
       - run: uv run python tools/fetch_fonts.py
       - run: uv run ruff check .
@@ -85,6 +86,8 @@ jobs:
           cache-dependency-glob: backend/uv.lock
       - run: uv sync --locked
         working-directory: backend
+      - name: gifsicle (GIF optimisation)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gifsicle
       - name: Fonts for added text and patches
         run: uv run python tools/fetch_fonts.py
         working-directory: backend
