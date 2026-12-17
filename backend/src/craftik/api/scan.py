@@ -7,6 +7,7 @@ from craftik.api.deps import FileStoreDep
 from craftik.api.errors import ApiError
 from craftik.api.files import not_found as file_not_found
 from craftik.api.jobs import JobStarted, JobStoreDep
+from craftik.api.limits import OPERATION, STEP
 from craftik.api.owner import OwnerDep
 from craftik.imaging.a4 import A4Settings
 from craftik.jobs.actors import SCAN_IMAGE_TYPES, scan_operation
@@ -67,7 +68,7 @@ def _start(jobs: JobStoreDep, owner: str, kind: str, params: dict[str, object]) 
 ACCEPTED = {"status_code": status.HTTP_202_ACCEPTED, "response_model": JobStarted}
 
 
-@router.post("/detect", operation_id="scan_detect", **ACCEPTED)  # type: ignore[arg-type]
+@router.post("/detect", operation_id="scan_detect", dependencies=STEP, **ACCEPTED)  # type: ignore[arg-type]
 def scan_detect(
     body: DetectIn, owner: OwnerDep, files: FileStoreDep, jobs: JobStoreDep
 ) -> JobStarted:
@@ -76,7 +77,7 @@ def scan_detect(
     return _start(jobs, owner, "scan_detect", body.model_dump(mode="json"))
 
 
-@router.post("/preview", operation_id="scan_preview", **ACCEPTED)  # type: ignore[arg-type]
+@router.post("/preview", operation_id="scan_preview", dependencies=STEP, **ACCEPTED)  # type: ignore[arg-type]
 def scan_preview(
     body: PreviewIn, owner: OwnerDep, files: FileStoreDep, jobs: JobStoreDep
 ) -> JobStarted:
@@ -85,7 +86,7 @@ def scan_preview(
     return _start(jobs, owner, "scan_preview", body.model_dump(mode="json"))
 
 
-@router.post("/build", operation_id="scan_build", **ACCEPTED)  # type: ignore[arg-type]
+@router.post("/build", operation_id="scan_build", dependencies=OPERATION, **ACCEPTED)  # type: ignore[arg-type]
 def scan_build(
     body: BuildIn, owner: OwnerDep, files: FileStoreDep, jobs: JobStoreDep
 ) -> JobStarted:

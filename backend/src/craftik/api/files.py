@@ -7,6 +7,7 @@ from pydantic import BaseModel
 
 from craftik.api.deps import FileStoreDep, SettingsDep
 from craftik.api.errors import ApiError
+from craftik.api.limits import UPLOAD
 from craftik.api.owner import OwnerDep
 from craftik.storage.files import FileMeta, FileNotFound, FileTooLarge, UnsupportedType
 
@@ -45,6 +46,7 @@ def clean_name(raw: str | None) -> str:
 @router.post(
     "",
     operation_id="upload_file",
+    dependencies=UPLOAD,
     status_code=status.HTTP_201_CREATED,
     response_model=FileOut,
 )

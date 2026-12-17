@@ -9,6 +9,7 @@ from craftik.api.deps import FileStoreDep
 from craftik.api.errors import ApiError
 from craftik.api.files import not_found as file_not_found
 from craftik.api.jobs import JobStarted, JobStoreDep
+from craftik.api.limits import OPERATION
 from craftik.api.owner import OwnerDep
 from craftik.imaging.gif import GifSettings
 from craftik.jobs.actors import IMAGE_TYPES, image_operation
@@ -71,14 +72,14 @@ def _start(jobs: JobStoreDep, owner: str, kind: str, params: dict[str, object]) 
 ACCEPTED = {"status_code": status.HTTP_202_ACCEPTED, "response_model": JobStarted}
 
 
-@router.post("/gif", operation_id="make_gif", **ACCEPTED)  # type: ignore[arg-type]
+@router.post("/gif", operation_id="make_gif", dependencies=OPERATION, **ACCEPTED)  # type: ignore[arg-type]
 def make_gif(body: GifIn, owner: OwnerDep, files: FileStoreDep, jobs: JobStoreDep) -> JobStarted:
     """An animated GIF from the pictures, in order: «Анимация.gif»."""
     _own_pictures(files, owner, [f.file_id for f in body.frames])
     return _start(jobs, owner, "gif", body.model_dump(mode="json"))
 
 
-@router.post("/images/crop", operation_id="crop_images", **ACCEPTED)  # type: ignore[arg-type]
+@router.post("/images/crop", operation_id="crop_images", dependencies=OPERATION, **ACCEPTED)  # type: ignore[arg-type]
 def crop_images(
     body: CropIn, owner: OwnerDep, files: FileStoreDep, jobs: JobStoreDep
 ) -> JobStarted:

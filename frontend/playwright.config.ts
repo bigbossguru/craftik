@@ -38,6 +38,10 @@ export default defineConfig({
         CRAFTIK_COOKIE_SECURE: "false",
         CRAFTIK_STORAGE_DIR: "storage-e2e",
         CRAFTIK_INLINE_WORKER: "true",
+        // every test comes from the same address: the production limits would stop the run
+        CRAFTIK_RATE_OPERATIONS_PER_HOUR: "100000",
+        CRAFTIK_RATE_STEPS_PER_HOUR: "100000",
+        CRAFTIK_RATE_UPLOADS_PER_HOUR: "100000",
       },
       reuseExistingServer: !CI,
       timeout: 60_000,

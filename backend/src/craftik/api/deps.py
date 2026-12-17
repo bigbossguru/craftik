@@ -3,6 +3,7 @@ from typing import Annotated
 from fastapi import Depends, Request
 from redis import Redis
 
+from craftik.jobs.store import JobStore
 from craftik.settings import Settings
 from craftik.storage.files import FileStore
 
@@ -27,3 +28,11 @@ def get_file_store(request: Request) -> FileStore:
 
 
 FileStoreDep = Annotated[FileStore, Depends(get_file_store)]
+
+
+def get_job_store(request: Request) -> JobStore:
+    store: JobStore = request.app.state.job_store
+    return store
+
+
+JobStoreDep = Annotated[JobStore, Depends(get_job_store)]

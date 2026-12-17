@@ -1,13 +1,14 @@
 import asyncio
 from collections.abc import AsyncIterator
-from typing import Annotated
 
 from anyio import to_thread
-from fastapi import APIRouter, Depends, Request, status
+from fastapi import APIRouter, status
 from pydantic import BaseModel
 from sse_starlette import EventSourceResponse, ServerSentEvent
 
 from craftik.api.deps import FileStoreDep
+from craftik.api.deps import JobStoreDep as JobStoreDep
+from craftik.api.deps import get_job_store as get_job_store
 from craftik.api.errors import ApiError
 from craftik.api.files import not_found as file_not_found
 from craftik.api.owner import OwnerDep
@@ -19,14 +20,6 @@ router = APIRouter(tags=["jobs"])
 
 POLL_SECONDS = 0.5
 HEARTBEAT_SECONDS = 20
-
-
-def get_job_store(request: Request) -> JobStore:
-    store: JobStore = request.app.state.job_store
-    return store
-
-
-JobStoreDep = Annotated[JobStore, Depends(get_job_store)]
 
 
 class JobOut(BaseModel):

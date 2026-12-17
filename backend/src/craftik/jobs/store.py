@@ -9,6 +9,9 @@ from typing import Any
 from pydantic import BaseModel
 from redis import Redis
 
+ACTIVE_WINDOW = 600
+"""Seconds a started job counts towards the owner's queue limit at most."""
+
 
 class JobStatus(StrEnum):
     queued = "queued"
@@ -52,7 +55,24 @@ class JobStore:
             updated_at=datetime.now(UTC),
         )
         self._put(job)
+        key = f"jobs:owner:{owner_id}"
+        self.redis.zadd(key, {job.id: job.updated_at.timestamp()})
+        self.redis.expire(key, ACTIVE_WINDOW)
         return job
+
+    def active_count(self, owner_id: str) -> int:
+        """Jobs of this owner still queued or running, among those started in the last
+        ACTIVE_WINDOW seconds (a job older than that has hit its time limit)."""
+        key = f"jobs:owner:{owner_id}"
+        self.redis.zremrangebyscore(key, 0, datetime.now(UTC).timestamp() - ACTIVE_WINDOW)
+        ids = [
+            i.decode() if isinstance(i, bytes) else str(i) for i in self.redis.zrange(key, 0, -1)
+        ]
+        if not ids:
+            return 0
+        raw = self.redis.mget([f"job:{i}" for i in ids])
+        jobs = [Job.model_validate_json(r) for r in raw if r is not None]
+        return sum(j.status in (JobStatus.queued, JobStatus.running) for j in jobs)
 
     def get(self, job_id: str, owner_id: str) -> Job:
         job = self._load(job_id)
