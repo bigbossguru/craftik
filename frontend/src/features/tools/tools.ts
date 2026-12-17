@@ -68,7 +68,7 @@ export const TOOLS: Tool[] = [
     title: "Пакетное кадрирование",
     description: "Обрежьте десятки изображений одним действием",
     icon: Crop,
-    ready: false,
+    ready: true,
     accepts: "image",
   },
 ];
