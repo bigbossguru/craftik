@@ -14,6 +14,7 @@ const MESSAGES: Record<string, string> = {
   not_encrypted: "На файле нет пароля",
   no_pages_left: "Нельзя удалить все страницы",
   bad_pdf: "Файл повреждён или это не PDF",
+  bad_image: "Не удалось прочитать фото",
 };
 
 export function messageFor(code: string): string {
