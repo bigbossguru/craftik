@@ -18,7 +18,11 @@ export default defineConfig({
       command: "uv run uvicorn craftik.main:app --port 8000",
       cwd: "../backend",
       url: "http://localhost:8000/api/v1/health",
-      env: { CRAFTIK_COOKIE_SECURE: "false", CRAFTIK_STORAGE_DIR: "storage-e2e" },
+      env: {
+        CRAFTIK_COOKIE_SECURE: "false",
+        CRAFTIK_STORAGE_DIR: "storage-e2e",
+        CRAFTIK_INLINE_WORKER: "true",
+      },
       reuseExistingServer: !CI,
       timeout: 60_000,
     },

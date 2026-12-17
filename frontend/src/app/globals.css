@@ -5,6 +5,11 @@
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
+  /* Craftik document workspace: sheets of paper on a desk, a blue stamp for choice, a red seal for removal. */
+  --color-desk: #eef1f4;
+  --color-paper: #ffffff;
+  --color-stamp: #2f5bea;
+  --color-seal: #c8372d;
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --font-sans: var(--font-sans);
