@@ -140,13 +140,15 @@ export function PagesEditor({ file, select }: Props) {
       <div
         role="toolbar"
         aria-label="Действия со страницами"
-        className="bg-background/95 sticky bottom-0 -mx-4 flex flex-wrap items-center gap-2 border-t px-4 py-3 backdrop-blur sm:static sm:mx-0 sm:border-0 sm:px-0"
+        className="bg-background/95 sticky bottom-0 -mx-4 flex flex-wrap items-center gap-1.5 border-t px-4 py-3 backdrop-blur sm:static sm:mx-0 sm:gap-2 sm:border-0 sm:px-0"
       >
         <Button variant="outline" size="lg" onClick={() => setEdits((s) => rotate(s, targets, -90))}>
-          <RotateCcw aria-hidden /> Повернуть влево
+          <RotateCcw aria-hidden />
+          <span className="sr-only sm:not-sr-only">Повернуть влево</span>
         </Button>
         <Button variant="outline" size="lg" onClick={() => setEdits((s) => rotate(s, targets, 90))}>
-          <RotateCw aria-hidden /> Повернуть вправо
+          <RotateCw aria-hidden />
+          <span className="sr-only sm:not-sr-only">Повернуть вправо</span>
         </Button>
         <Button
           variant="outline"
@@ -158,10 +160,12 @@ export function PagesEditor({ file, select }: Props) {
             setSelected(new Set());
           }}
         >
-          <Trash2 aria-hidden /> Удалить
+          <Trash2 aria-hidden />
+          <span className="sr-only sm:not-sr-only">Удалить</span>
         </Button>
         <Button variant="ghost" size="lg" disabled={!changed} onClick={() => setEdits(undo)}>
-          <Undo2 aria-hidden /> Отменить
+          <Undo2 aria-hidden />
+          <span className="sr-only sm:not-sr-only">Отменить</span>
         </Button>
         <Button
           size="lg"
