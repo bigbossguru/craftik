@@ -62,7 +62,7 @@ services:
   # the network; Grafana shows them and sends alerts. Grafana is published on localhost only:
   # reach it through an SSH tunnel or a Cloudflare Access route, never openly.
   prometheus:
-    image: prom/prometheus:v3.9.0
+    image: prom/prometheus:v3.17.0
     restart: unless-stopped
     command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=30d"]
     volumes:
