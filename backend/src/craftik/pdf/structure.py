@@ -36,12 +36,30 @@ class Span(BaseModel):
     reason: str | None = None
 
 
+_CZECH_ONLY = set("čďěňřšťůžČĎĚŇŘŠŤŮŽ")
+"""Czech letters that Latin-1 / Windows-1252 cannot encode."""
+
+
 def _looks_like_mojibake(text: str) -> bool:
-    """cp1251 bytes read as Latin-1 (old 1C / Delphi exports without ToUnicode): most letters
-    fall in U+00C0..U+00FF, which real text in any language never does."""
+    """Text from old exports (1C, Delphi) without ToUnicode: codepage bytes read as Latin-1.
+
+    cp1251 (Russian): most letters fall in U+00C0..U+00FF, which real text never does.
+    cp1250 (Czech): re-reading the text as cp1250 produces č, ř, ě, ů… for at least half
+    of its non-ASCII characters, while the text itself has none of them. French or German
+    text gains far fewer (è → č, ù → ů only)."""
     letters = [c for c in text if c.isalpha()]
     accented = [c for c in letters if "\u00c0" <= c <= "\u00ff"]
-    return len(accented) >= 3 and len(accented) * 2 >= len(letters)
+    if len(accented) >= 3 and len(accented) * 2 >= len(letters):
+        return True
+    non_ascii = [c for c in text if ord(c) > 0x7F]
+    if not non_ascii or any(c in _CZECH_ONLY for c in text):
+        return False
+    try:
+        reread = text.encode("latin-1").decode("cp1250")
+    except (UnicodeEncodeError, UnicodeDecodeError):
+        return False
+    gained = sum(c in _CZECH_ONLY for c in reread)
+    return gained >= 2 and gained * 2 >= len(non_ascii)
 
 
 def _reason(text: str, line: dict[str, Any], span: dict[str, Any]) -> str | None:

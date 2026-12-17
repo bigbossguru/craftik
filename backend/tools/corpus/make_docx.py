@@ -1,7 +1,7 @@
 """Generate DOCX documents for the text-edit corpus (then export them with word_to_pdf.ps1).
 
 Every document contains the values the evaluation replaces: dates, sums, numbers and names.
-Usage: uv run python tools/corpus/make_docx.py <out_dir>
+Usage: uv run python tools/corpus/make_docx.py <out_dir> [ru|cs]
 """
 
 import sys
@@ -90,8 +90,61 @@ def body(doc: Document, kind: str, i: int) -> None:
     doc.add_paragraph(f"Главный бухгалтер{' ' * 33}П. С. Петрова")
 
 
-def main(out: Path) -> None:
+def body_cs(doc: Document, kind: str, i: int) -> None:
+    titles = {
+        "contract": f"SMLOUVA O DÍLO č. {40 + i}/2026",
+        "invoice": f"FAKTURA – DAŇOVÝ DOKLAD č. {40 + i}/2026",
+        "certificate": "POTVRZENÍ O ZAMĚSTNÁNÍ",
+        "letter": "Naše značka: č. 42/2026",
+    }
+    heading(doc, titles[kind])
+    doc.add_paragraph(f"V Praze dne 16. 12. 2026{' ' * 30}Datum splatnosti: 16.01.2027")
+    doc.add_paragraph(
+        "Společnost Žluťoučký kůň s.r.o., zastoupená jednatelem panem Janem Novákem, "
+        "a společnost Vector Systems a.s., zastoupená paní Petrou Svobodovou, uzavírají "
+        "tuto smlouvu podle § 2586 občanského zákoníku."
+    )
+    doc.add_paragraph(
+        "1. Termín plnění: od 01.12.2026 do 28.02.2027. Cena díla činí 1 234 567,89 Kč "
+        "bez DPH. Úhrada proběhne do 14 dnů ode dne doručení faktury."
+    )
+    if kind in ("contract", "invoice"):
+        rows = [
+            ("č.", "Položka", "Množství", "Částka, Kč"),
+            ("1", "Zpracování dokumentace", "1", "1 234 567,89"),
+            ("2", "Consulting services", "12", "98 765,43"),
+            ("3", "Údržba do 31.03.2027", "3", "45 000,00"),
+        ]
+        t = doc.add_table(rows=len(rows), cols=4)
+        t.style = "Table Grid"
+        for r, row in enumerate(rows):
+            for c, value in enumerate(row):
+                t.cell(r, c).text = value
+        doc.add_paragraph("Celkem k úhradě: 1 378 333,32 Kč (DPH 21 %: 289 449,99 Kč).")
+    doc.add_paragraph(
+        "2. The parties agree that all notices shall be delivered by 15.01.2027 "
+        "to the address specified in section 7."
+    )
+    doc.add_paragraph("Telefon: +420 224 123 456, e-mail: info@example.cz, IČO 12345678.")
+    doc.add_paragraph("")
+    doc.add_paragraph(f"Jednatel{' ' * 40}Ing. Jan Novák")
+    doc.add_paragraph(f"Účetní{' ' * 42}Petra Svobodová")
+
+
+FONTS_CS = [("Times New Roman", 12), ("Arial", 10), ("Calibri", 11), ("Cambria", 11)]
+KINDS_CS = ["contract", "invoice", "certificate", "letter"]
+
+
+def main(out: Path, lang: str = "ru") -> None:
     out.mkdir(parents=True, exist_ok=True)
+    if lang == "cs":
+        for i, ((font, size), kind) in enumerate(zip(FONTS_CS, KINDS_CS, strict=True)):
+            doc = Document()
+            style(doc, font, size)
+            body_cs(doc, kind, i)
+            slug = font.lower().replace(" ", "-")
+            doc.save(out / f"word-cs-{i:02d}-{kind}-{slug}-{size}.docx")
+        return
     for i in range(12):
         font, size = FONTS[i % len(FONTS)]
         kind = KINDS[i % len(KINDS)]
@@ -103,4 +156,4 @@ def main(out: Path) -> None:
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]))
+    main(Path(sys.argv[1]), sys.argv[2] if len(sys.argv) > 2 else "ru")

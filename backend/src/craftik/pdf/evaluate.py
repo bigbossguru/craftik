@@ -40,10 +40,16 @@ SURNAMES = {
     "Сидорова": "Морозова",
     "Сидоров": "Морозов",
     "Орлова": "Белова",
+    "Novák": "Horák",
+    "Svobodová": "Pokorná",
+    "Dvořák": "Kopecký",
+    "Procházková": "Novotná",
 }
-_DATE = re.compile(r"\b(\d{2})\.(\d{2})\.(\d{4})\b")
+# 16.12.2026 and the Czech style 16. 12. 2026
+_DATE = re.compile(r"\b(\d{1,2})\.( ?)(\d{1,2})\.( ?)(\d{4})\b")
 _MONEY = re.compile(r"\b\d{1,3}(?: \d{3})*,\d{2}\b")
-_NUMBER = re.compile(r"№\s?\d+(?:/\d+)?")
+# № 42/2026 and the Czech č. 42/2026
+_NUMBER = re.compile(r"(?:№|\bč\.)\s?\d+(?:/\d+)?")
 _NAME = re.compile(r"\b(" + "|".join(sorted(SURNAMES, key=len, reverse=True)) + r")\b")
 
 
@@ -72,10 +78,12 @@ def candidates(text: str) -> list[tuple[str, int, int, str]]:
     found: list[tuple[str, int, int, str]] = []
     for m in _DATE.finditer(text):
         try:
-            d = date(int(m[3]), int(m[2]), int(m[1])) + timedelta(days=1)
+            d = date(int(m[5]), int(m[3]), int(m[1])) + timedelta(days=1)
         except ValueError:
             continue
-        found.append(("date", m.start(), m.end(), d.strftime("%d.%m.%Y")))
+        day = str(d.day).zfill(len(m[1]))
+        month = str(d.month).zfill(len(m[3]))
+        found.append(("date", m.start(), m.end(), f"{day}.{m[2]}{month}.{m[4]}{d.year}"))
     for m in _MONEY.finditer(text):
         found.append(("money", m.start(), m.end(), _shift_digits(m[0])))
     for m in _NUMBER.finditer(text):
@@ -196,6 +204,7 @@ def report(cases: list[Case]) -> str:
     groups: dict[str, list[Case]] = defaultdict(list)
     for c in cases:
         groups[f"источник: {_source(c.file)}"].append(c)
+        groups[f"язык: {'чешский' if '-cs-' in c.file else 'русский + английский'}"].append(c)
         groups[f"тип: {c.kind}"].append(c)
     for name in sorted(groups):
         group = groups[name]

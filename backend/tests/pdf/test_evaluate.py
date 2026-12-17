@@ -48,3 +48,13 @@ def test_visual_check_ignores_sub_pixel_shift() -> None:
     assert result.ok
     edited = pymupdf.Rect(span.char_x[i][0], span.bbox[1], span.char_x[i + 11][1], span.bbox[3])
     assert visual_diff(page, pymupdf.open("pdf", out)[0], edited) <= MAX_DIFF_PIXELS
+
+
+def test_czech_values_are_found() -> None:
+    from craftik.pdf.evaluate import candidates
+
+    text = "V Praze dne 16. 12. 2026, smlouva č. 42/2026, Ing. Jan Novák, 1 234,56 Kč"
+    found = {kind: (start, end, new) for kind, start, end, new in candidates(text)}
+    assert set(found) == {"date", "number", "name", "money"}
+    start, end, new = found["date"]
+    assert text[start:end] == "16. 12. 2026" and new == "17. 12. 2026"
