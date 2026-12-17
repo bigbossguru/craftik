@@ -3,15 +3,13 @@
 """Photos of documents: find the sheet, straighten it, make the text readable.
 Classic image processing only (no AI); the resolution is never increased."""
 
-import io
 from typing import Literal
 
 import cv2
 import numpy as np
-import pillow_heif
-from PIL import Image, ImageOps
 
-pillow_heif.register_heif_opener()
+from craftik.imaging.pictures import UnreadableImage as UnreadableImage  # re-exported
+from craftik.imaging.pictures import open_picture
 
 Corners = list[tuple[float, float]]
 """Sheet corners as fractions of the photo: top-left, top-right, bottom-right, bottom-left."""
@@ -28,29 +26,13 @@ SNAP = 0.15
 cannot tell the true proportions without knowing the camera."""
 
 
-MAX_PIXELS = 50_000_000
-"""Larger pictures are refused before decoding: a few kilobytes can unpack to gigabytes."""
 MAX_SIDE = 3508
 """Long side photos are reduced to: A4 at 300 DPI, the most a page can use."""
 
 
-class UnreadableImage(OSError):
-    """Not a picture the decoder can read, or too large to unpack."""
-
-
 def load_image(data: bytes, max_side: int = MAX_SIDE) -> np.ndarray:
-    """JPEG, PNG, WebP or HEIC as a BGR array, turned as the camera's EXIF says,
-    with the long side reduced to max_side (decoding JPEG at that size straight away)."""
-    try:
-        with Image.open(io.BytesIO(data)) as picture:
-            if picture.width * picture.height > MAX_PIXELS:
-                raise UnreadableImage("too many pixels")
-            picture.draft("RGB", (max_side, max_side))
-            upright = ImageOps.exif_transpose(picture).convert("RGB")
-            upright.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
-            rgb = np.asarray(upright)
-    except Image.DecompressionBombError as error:
-        raise UnreadableImage("too many pixels") from error
+    """A photo as a BGR array, upright and with the long side reduced to max_side."""
+    rgb = np.asarray(open_picture(data, max_side).convert("RGB"))
     return cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
 
 
