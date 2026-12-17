@@ -8,6 +8,7 @@
 защищайте файлы паролем и создавайте GIF на компьютере и в телефоне, без установки и регистрации.
 
 ![Status](https://img.shields.io/badge/статус-в%20разработке-orange)
+[![E2E](https://github.com/bigbossguru/craftik/actions/workflows/e2e.yml/badge.svg?branch=main)](https://github.com/bigbossguru/craftik/actions/workflows/e2e.yml?query=branch%3Amain)
 [![License](https://img.shields.io/github/license/bigbossguru/craftik)](LICENSE)
 [![GitHub stars](https://img.shields.io/github/stars/bigbossguru/craftik)](https://github.com/bigbossguru/craftik/stargazers)
 [![GitHub issues](https://img.shields.io/github/issues/bigbossguru/craftik)](https://github.com/bigbossguru/craftik/issues)
