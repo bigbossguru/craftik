@@ -1,6 +1,7 @@
 "use client";
 
 import { Progress } from "@/components/ui/progress";
+import { ContinueWith } from "@/features/tools/ContinueWith";
 import { FileCard } from "./FileCard";
 import { FileDropzone } from "./FileDropzone";
 import { useFiles } from "./useFiles";
@@ -15,7 +16,10 @@ export function UploadArea() {
         {uploads.map((u) => (
           <li key={u.key} data-testid="file-card">
             {u.file ? (
-              <FileCard file={u.file} onDeleted={() => remove(u.key)} />
+              <div className="space-y-2">
+                <FileCard file={u.file} onDeleted={() => remove(u.key)} />
+                <ContinueWith file={u.file} />
+              </div>
             ) : (
               <div className="bg-card space-y-2 rounded-xl border p-4">
                 <p className="truncate font-medium">{u.name}</p>

@@ -14,7 +14,12 @@ export type Tool = {
   description: string;
   icon: LucideIcon;
   ready: boolean;
+  /** Which uploaded files the tool can take: used by "Продолжить с этим файлом". */
+  accepts: "pdf" | "image";
 };
+
+export const toolHref = (tool: Tool, fileId?: string) =>
+  fileId ? `/${tool.slug}?file=${fileId}` : `/${tool.slug}`;
 
 /** MVP tools (docs/FEATURES.md, section 1). */
 export const TOOLS: Tool[] = [
@@ -24,6 +29,7 @@ export const TOOLS: Tool[] = [
     description: "Исправьте дату, сумму или слово прямо в документе",
     icon: FilePenLine,
     ready: false,
+    accepts: "pdf",
   },
   {
     slug: "photo-to-pdf",
@@ -31,20 +37,23 @@ export const TOOLS: Tool[] = [
     description: "Снимите документ камерой и получите ровный PDF формата A4",
     icon: ScanLine,
     ready: false,
+    accepts: "image",
   },
   {
     slug: "pages",
     title: "Удалить и повернуть страницы",
-    description: "Уберите лишние страницы и разверните нужные",
+    description: "Уберите лишние страницы, разверните и переставьте нужные",
     icon: RotateCw,
-    ready: false,
+    ready: true,
+    accepts: "pdf",
   },
   {
     slug: "protect",
     title: "Пароль на PDF",
     description: "Поставьте пароль или снимите его со своего документа",
     icon: Lock,
-    ready: false,
+    ready: true,
+    accepts: "pdf",
   },
   {
     slug: "gif",
@@ -52,6 +61,7 @@ export const TOOLS: Tool[] = [
     description: "Анимация из картинок: паузы, повторы, «туда-обратно»",
     icon: Film,
     ready: false,
+    accepts: "image",
   },
   {
     slug: "batch-crop",
@@ -59,5 +69,6 @@ export const TOOLS: Tool[] = [
     description: "Обрежьте десятки изображений одним действием",
     icon: Crop,
     ready: false,
+    accepts: "image",
   },
 ];
