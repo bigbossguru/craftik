@@ -64,3 +64,12 @@ def test_text_after_edit_keeps_its_position() -> None:
     after = next(s for s in page_spans(pymupdf.open("pdf", out)[0]) if "Ивана Иван" in s.text)
     k = after.text.index("Ивана Иван")
     assert abs(after.char_x[k][0] - x_next) < 0.1
+
+
+def test_edit_after_graphics_state_restore() -> None:
+    """Text state set inside q...Q (Word sets Tc there) must not leak into later lines."""
+    pdf = (CORPUS / "word-00-contract-times-new-roman-12.pdf").read_bytes()
+    span_id, start, end = _target(pdf, "15.01.2027")
+    out, result = replace_text(pdf, 0, span_id, start, end, "16.01.2027")
+    assert result.ok, result.error
+    assert "16.01.2027" in _text(out)

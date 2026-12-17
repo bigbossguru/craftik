@@ -110,7 +110,26 @@ class _State:
     th: float = 1.0
     tl: float = 0.0
     rise: float = 0.0
-    stack: list[Matrix] = field(default_factory=list)
+    stack: list[tuple[object, ...]] = field(default_factory=list)
+
+    # Text state parameters belong to the graphics state: q saves them, Q restores them.
+    def save(self) -> None:
+        self.stack.append(
+            (self.ctm, self.font, self.size, self.tc, self.tw, self.th, self.tl, self.rise)
+        )
+
+    def restore(self) -> None:
+        if self.stack:
+            (
+                self.ctm,
+                self.font,
+                self.size,
+                self.tc,
+                self.tw,
+                self.th,
+                self.tl,
+                self.rise,
+            ) = self.stack.pop()  # type: ignore[assignment]
 
 
 @dataclass
@@ -186,9 +205,9 @@ def _instructions(
         name = str(op.operator)
         args = list(op.operands)
         if name == "q":
-            st.stack.append(st.ctm)
+            st.save()
         elif name == "Q":
-            st.ctm = st.stack.pop() if st.stack else IDENTITY
+            st.restore()
         elif name == "cm":
             m = tuple(float(a) for a in args)
             st.ctm = _mul(m, st.ctm)  # type: ignore[arg-type]
