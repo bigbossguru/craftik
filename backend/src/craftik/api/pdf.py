@@ -48,7 +48,8 @@ def _start(
     if meta.media_type != "application/pdf":
         raise ApiError(415, "unsupported_type", "Нужен PDF-файл")
     job = jobs.create(owner, kind)
-    pdf_operation.send(job.id, file_id, owner, kind, params)
+    jobs.put_params(job.id, params)
+    pdf_operation.send(job.id, file_id, owner, kind)
     return JobStarted(job_id=job.id)
 
 

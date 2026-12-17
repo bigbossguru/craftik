@@ -60,6 +60,8 @@ def test_unlock_wrong_password_job_fails(client: TestClient, worker: dramatiq.Wo
     assert job["status"] == "failed"
     assert job["error_code"] == "wrong_password"
     assert "0000" not in str(job)
+    redis = client.app.state.redis  # type: ignore[attr-defined]
+    assert list(redis.scan_iter("job:*:params")) == []  # read once, then gone
 
 
 def test_pdf_endpoint_rejects_image(client: TestClient) -> None:
@@ -67,3 +69,28 @@ def test_pdf_endpoint_rejects_image(client: TestClient) -> None:
     response = client.post(f"/api/v1/pdf/{file_id}/unlock", json={"password": "x"})
     assert response.status_code == 415
     assert response.json()["code"] == "unsupported_type"
+
+
+def test_password_never_enters_the_queue(client: TestClient) -> None:
+    """Queue messages are logged and dead-lettered by Dramatiq: no password in them."""
+    broker = dramatiq.get_broker()
+    broker.flush_all()
+    file_id = _upload(client, _three_pages(), "a.pdf")
+    client.post(f"/api/v1/pdf/{file_id}/protect", json={"password": "very-secret-42"})
+    messages = [m for q in broker.queues.values() for m in list(q.queue)]
+    assert messages
+    assert all("very-secret-42" not in str(m) for m in messages)
+    broker.flush_all()
+
+
+def test_pdf_endpoints_refuse_another_users_file(client: TestClient) -> None:
+    file_id = _upload(client, _three_pages(), "a.pdf")
+    stranger = TestClient(client.app)
+    for path, body in [
+        ("pages", {"pages": [{"index": 0}]}),
+        ("protect", {"password": "1"}),
+        ("unlock", {"password": "1"}),
+    ]:
+        response = stranger.post(f"/api/v1/pdf/{file_id}/{path}", json=body)
+        assert response.status_code == 404
+        assert response.json()["code"] == "file_not_found"

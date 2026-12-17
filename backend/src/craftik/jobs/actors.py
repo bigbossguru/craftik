@@ -95,13 +95,32 @@ def _run(kind: str, data: bytes, params: dict[str, Any]) -> bytes:
     raise PdfOperationError("bad_request")
 
 
-@dramatiq.actor(max_retries=0)
-def pdf_operation(
-    job_id: str, file_id: str, owner_id: str, kind: str, params: dict[str, Any]
-) -> None:
-    """Page editing and passwords. Every error is caught here: params may hold a password,
-    and Dramatiq would log the message arguments of a failed actor."""
+PDF_TIME_LIMIT_MS = 120_000
+
+
+@dramatiq.actor(max_retries=0, time_limit=PDF_TIME_LIMIT_MS)
+def pdf_operation(job_id: str, file_id: str, owner_id: str, kind: str) -> None:
+    """Page editing and passwords. Parameters (possibly a password) come from the job store,
+    never from the queue message, and nothing escapes this function: a failure is recorded
+    on the job instead of reaching Dramatiq's logs and dead-letter queue."""
+    try:
+        _pdf_operation(job_id, file_id, owner_id, kind)
+    except BaseException as error:
+        log.error("pdf job %s (%s) aborted: %s", job_id, kind, type(error).__name__)
+        try:
+            context().jobs.update(job_id, status=JobStatus.failed, error_code="internal_error")
+        except Exception:
+            log.error("pdf job %s: could not record the failure", job_id)
+        if isinstance(error, KeyboardInterrupt | SystemExit):
+            raise
+
+
+def _pdf_operation(job_id: str, file_id: str, owner_id: str, kind: str) -> None:
     ctx = context()
+    params = ctx.jobs.take_params(job_id)
+    if params is None:
+        ctx.jobs.update(job_id, status=JobStatus.failed, error_code="internal_error")
+        return
     ctx.jobs.update(job_id, status=JobStatus.running, progress=0.1)
     try:
         meta = ctx.files.get(file_id, owner_id)
@@ -115,9 +134,5 @@ def pdf_operation(
         return
     except FileNotFound:
         ctx.jobs.update(job_id, status=JobStatus.failed, error_code="file_not_found")
-        return
-    except Exception as error:
-        log.error("pdf job %s (%s) failed: %s", job_id, kind, type(error).__name__)
-        ctx.jobs.update(job_id, status=JobStatus.failed, error_code="internal_error")
         return
     ctx.jobs.update(job_id, status=JobStatus.done, progress=1.0, result_file_id=result.id)
