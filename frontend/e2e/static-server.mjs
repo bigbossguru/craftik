@@ -1,4 +1,4 @@
-// The built site (out/) served the way Cloudflare Pages serves it: headers from public/_headers
+// The built site (out/) served like the web container serves it: headers from public/_headers
 // (every matching rule adds its headers, `! Name` removes earlier ones), page.html for /page,
 // and /api passed to the API, so e2e can run the production artefact under its real policy.
 import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";

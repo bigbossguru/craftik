@@ -6,7 +6,6 @@ x-backend: &backend
   restart: unless-stopped
   environment:
     CRAFTIK_VALKEY_URL: redis://valkey:6379/0
-    CRAFTIK_CORS_ORIGINS: ${CRAFTIK_CORS_ORIGINS:-[]}
   volumes:
     - storage:/data/storage
   depends_on:
@@ -25,12 +24,26 @@ services:
       retries: 10
     networks: [internal]
 
-  # The server-wide cloudflared container (run separately, outside this project) proxies the
-  # API hostname to this port. Bound to localhost by default: not reachable from the internet.
+  # The site, and the only published port: the server-wide cloudflared container (run
+  # separately, outside this project) sends the site's hostname here; /api goes on to the API.
+  # Bound to localhost by default: not reachable from the internet.
+  web:
+    build:
+      context: ../frontend
+      args:
+        NEXT_PUBLIC_SITE_URL: ${CRAFTIK_SITE_URL:-https://craftik.app}
+    image: craftik-web
+    restart: unless-stopped
+    depends_on: [api]
+    ports:
+      - "${CRAFTIK_WEB_BIND:-127.0.0.1}:${CRAFTIK_WEB_PORT:-8080}:8080"
+    read_only: true
+    tmpfs: [/tmp]
+    networks: [edge]
+
+  # Reached only through the web container (and, in development, on localhost:8000).
   api:
     <<: *backend
-    ports:
-      - "${CRAFTIK_API_BIND:-127.0.0.1}:${CRAFTIK_API_PORT:-8000}:8000"
     networks: [internal, edge]
 
   # Untrusted files are parsed here: no internet, read-only filesystem, bounded resources.

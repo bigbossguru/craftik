@@ -256,25 +256,26 @@ flowchart LR
 
     subgraph cf["🟠 Cloudflare"]
         direction TB
-        PAGES["📦 <b>Pages</b><br/>статика фронтенда · CDN"]
-        EDGE["🛡️ <b>Edge</b><br/>HTTPS · WAF · лимиты"]
+        EDGE["🛡️ <b>Edge</b><br/>HTTPS · WAF · лимиты · CDN"]
     end
 
     subgraph server["☁️ Сервер · Docker Compose"]
         direction TB
         TUN["🔌 <b>cloudflared</b><br/>общий контейнер сервера · вне проекта"]
+        WEB["🌍 <b>Сайт</b><br/>nginx · статика Next.js · заголовки"]
         API["⚡ <b>API</b><br/>FastAPI · Pydantic"]
         Q[("🧠 <b>Valkey</b><br/>очередь · статусы")]
         W["⚙️ <b>Воркеры</b><br/>PyMuPDF · OpenCV · Pillow · gifsicle"]
         S[("🗄️ <b>Хранилище</b><br/>автоудаление через 1 ч")]
-        TUN -- "127.0.0.1:8000" --> API
+        TUN -- "127.0.0.1:8080" --> WEB
+        WEB -- "/api" --> API
         API -- задача --> Q
         Q --> W
         W -- результат --> S
         API <-- файлы --> S
     end
 
-    PAGES -. "сайт" .-> UI
+    WEB -. "страницы" .-> UI
     UI -- "HTTPS · файлы и операции" --> EDGE
     PREP -- загрузка --> EDGE
     EDGE -- "Cloudflare Tunnel" --> TUN
@@ -286,8 +287,8 @@ flowchart LR
     classDef app fill:#dcfce7,stroke:#16a34a,stroke-width:1.5px,color:#14532d
     classDef data fill:#ede9fe,stroke:#7c3aed,stroke-width:1.5px,color:#3b0764
     class UI,VIEW,CAM,PREP browser
-    class PAGES,EDGE,TUN edge
-    class API,W app
+    class EDGE,TUN edge
+    class WEB,API,W app
     class Q,S data
     style client fill:#f8fafc,stroke:#94a3b8,stroke-dasharray:4 3,color:#334155
     style cf fill:#fff7ed,stroke:#f38020,stroke-dasharray:4 3,color:#7c2d12
@@ -355,7 +356,7 @@ sequenceDiagram
 
 | Задача | Выбор | Почему |
 |---|---|---|
-| Фреймворк | Next.js 16 (App Router, статический экспорт) + React 19 + TypeScript | Страницы инструментов собираются статически и хорошо индексируются поисковиками — основной источник пользователей у бесплатного инструмента. Отдельный Node-сервер не нужен: статика размещается на Cloudflare Pages. |
+| Фреймворк | Next.js 16 (App Router, статический экспорт) + React 19 + TypeScript | Страницы инструментов собираются статически и хорошо индексируются поисковиками — основной источник пользователей у бесплатного инструмента. Отдельный Node-сервер не нужен: статику раздаёт nginx в контейнере `web`. |
 | Пакеты | pnpm | Быстрый, строгий к зависимостям. |
 | Стили и компоненты | Tailwind CSS 4 + shadcn/ui (Radix) | Доступные компоненты из коробки, полный контроль над кодом компонентов. |
 | Состояние | Zustand (состояние редактора, история undo / redo), TanStack Query (запросы к API) | Минимум шаблонного кода. |
@@ -375,8 +376,8 @@ sequenceDiagram
 | Задача | Выбор |
 |---|---|
 | Запуск | Docker Compose на одном сервере для MVP: `api`, `worker`, `cleaner`, `valkey`. Масштабирование — увеличением числа воркеров. |
-| Хостинг фронтенда | Cloudflare Pages: статика Next.js раздаётся из CDN Cloudflare; заголовки безопасности задаются в файле `_headers`. |
-| Вход к API | Cloudflare (прокси): HTTPS, WAF, защита от DDoS, правила лимитов. Сервер подключён через Cloudflare Tunnel: общий для всего сервера контейнер `cloudflared` запускается отдельно, вне проекта, и проксирует домен API на `127.0.0.1:8000`, где Compose публикует `api`. Открытых в интернет входящих портов нет. Для `/api` кэширование отключено. |
+| Хостинг фронтенда | Контейнер `web` в том же Docker Compose (`frontend/Dockerfile`): nginx раздаёт статику Next.js и проксирует `/api` в контейнер `api` — сайт и API на одном адресе, без CORS. Заголовки безопасности задаются в `frontend/public/_headers`, из него при сборке образа генерируется конфиг nginx (`scripts/nginx-headers.mjs`); Cloudflare кэширует статику на своей стороне. |
+| Вход | Cloudflare (прокси): HTTPS, WAF, защита от DDoS, правила лимитов. Сервер подключён через Cloudflare Tunnel: общий для всего сервера контейнер `cloudflared` запускается отдельно, вне проекта, и проксирует домен сайта на `127.0.0.1:8080`, где Compose публикует `web`; `api` наружу не публикуется (в режиме разработки — ещё и на `127.0.0.1:8000`). Открытых в интернет входящих портов нет. Для `/api` кэширование отключено. |
 | CI / CD | GitHub Actions: в pull request — линтеры, типы, тесты, аудит зависимостей, сборка образов; e2e-тесты Playwright — после слияния в `main` (и вручную); выкладка по тегу. |
 | Мониторинг | Prometheus + Grafana, по желанию (отдельный файл Docker Compose) | Метрики API, исходов задач, очередей и воркеров; дашборд и алерты по почте настроены заранее (7.13). Внешних сервисов нет: имена файлов и содержимое никуда не уходят. |
 
@@ -615,7 +616,7 @@ PyMuPDF распространяется по лицензии AGPL-3.0 (либ�
 
 Сделано в коде (этап 6):
 
-- [x] Сайт работает под своей политикой безопасности (CSP из `frontend/public/_headers`): e2e-проект `production` гоняет собранный сайт с этими заголовками — камера, распознавание листа, предпросмотры.
+- [x] Сайт работает под своей политикой безопасности (CSP из `frontend/public/_headers`): e2e-проект `production` гоняет собранный сайт с этими заголовками — камера, распознавание листа, предпросмотры; CI проверяет сам контейнер `web` (`frontend/nginx/smoke.sh`: типы файлов, заголовки, 404).
 - [x] Лимиты против злоупотреблений: 60 операций, 6000 шагов и 600 загрузок в час с IP (IPv6 — по сети /64), до 20 задач в очереди у владельца (7.9).
 - [x] «Бомбы» и битые файлы: таблица враждебных файлов в тестах, PDF до 500 страниц, картинки до 25 МБ, у каждого случая — понятная ошибка.
 - [x] Нагрузочный тест и разделение очередей (7.12).
@@ -625,10 +626,10 @@ PyMuPDF распространяется по лицензии AGPL-3.0 (либ�
 
 Делает владелец перед публичным релизом:
 
-- [ ] Домен: адрес сайта — `NEXT_PUBLIC_SITE_URL` при сборке; адрес API — в `connect-src` и `img-src` файла `frontend/public/_headers` и в `CRAFTIK_CORS_ORIGINS` (`deploy/.env`).
-- [ ] Cloudflare: Pages для сайта, маршрут общего туннеля к `127.0.0.1:8000`, правила WAF и лимитов (крупные запросы, частота с IP), кэширование `/api` выключено.
+- [ ] Домен: адрес сайта — `CRAFTIK_SITE_URL` в `deploy/.env` (встраивается в образ `web` при сборке).
+- [ ] Cloudflare: маршрут общего туннеля для домена сайта к `http://localhost:8080`, правила WAF и лимитов (крупные запросы, частота с IP), кэширование `/api` выключено.
 - [ ] Если нужен мониторинг: `deploy/docker-compose.monitoring.yml` в команде запуска; в `deploy/.env` — `GRAFANA_ADMIN_PASSWORD`, `CRAFTIK_ALERT_EMAIL` и SMTP; доступ к Grafana — SSH-туннель или Cloudflare Access; пробное письмо из Grafana (Alerting → Contact points → Test).
-- [ ] Внешний монитор (Uptime Kuma, UptimeRobot и т. п.) на `https://<API>/api/v1/health/ready` раз в минуту.
+- [ ] Внешний монитор (Uptime Kuma, UptimeRobot и т. п.) на `https://<сайт>/api/v1/health/ready` раз в минуту.
 - [ ] Реальные устройства — минимум 2 iPhone (Safari) и 3 Android (Chrome, Samsung Internet) разного уровня, на рабочем HTTPS-адресе:
   - «Фото → PDF»: доступ к камере, рамка, автоснимок, фонарик (где есть), серия из 10 листов, PDF читается;
   - редактор PDF: правка строки, подпись пальцем, сохранение;
