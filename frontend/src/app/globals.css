@@ -143,3 +143,7 @@
     @apply font-sans;
   }
 }
+/* Behind pictures that may be transparent (a GIF with no background): the usual grey check. */
+@utility checkerboard {
+  background: repeating-conic-gradient(#e7eaee 0 25%, #ffffff 0 50%) 0 0 / 16px 16px;
+}
