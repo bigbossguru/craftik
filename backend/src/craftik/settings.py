@@ -23,7 +23,7 @@ class Settings(BaseSettings):
     # Abuse limits (docs/FEATURES.md 7.9). An operation makes a result (edit, pages, password,
     # PDF from photos, GIF, crop); a step helps along the way (analysis, sheet search, preview).
     rate_operations_per_hour: int = 60
-    rate_steps_per_hour: int = 2000
+    rate_steps_per_hour: int = 6000
     rate_uploads_per_hour: int = 600
     max_queued_jobs: int = 20
     metrics_port: int | None = None

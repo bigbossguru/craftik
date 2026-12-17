@@ -61,3 +61,17 @@ def test_queued_jobs_per_owner(client: TestClient, settings: Settings) -> None:
     settings.max_queued_jobs = 2  # no worker runs here: every job stays queued
     file_id = _upload(client)
     assert [_pages(client, file_id) for _ in range(3)] == [202, 202, 429]
+
+
+def test_ipv6_neighbours_share_one_allowance(client: TestClient, settings: Settings) -> None:
+    settings.rate_uploads_per_hour = 1
+    _upload(client, "2001:db8:1:2::1")
+    # another address of the same /64 (one home or one server): same bucket
+    assert (
+        client.post(
+            "/api/v1/files",
+            files={"file": ("a.pdf", PDF, "application/pdf")},
+            headers={"CF-Connecting-IP": "2001:db8:1:2:abcd::99"},
+        ).status_code
+        == 429
+    )

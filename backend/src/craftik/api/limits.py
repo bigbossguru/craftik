@@ -1,6 +1,7 @@
 """Abuse limits: requests per IP per hour (fixed one-hour windows in Valkey) and jobs waiting
 per owner. Cloudflare's own rules sit in front of these (docs/FEATURES.md 7.9)."""
 
+import ipaddress
 import time
 from typing import Literal
 
@@ -18,9 +19,15 @@ def client_ip(request: Request) -> str:
     """The visitor's address. The API is reachable only through the Cloudflare tunnel (it listens
     on localhost), so CF-Connecting-IP is Cloudflare's; without it, the connection's address."""
     forwarded = request.headers.get("cf-connecting-ip", "").strip()
-    if forwarded:
-        return forwarded[:64]
-    return request.client.host if request.client else "unknown"
+    raw = forwarded or (request.client.host if request.client else "")
+    try:
+        address = ipaddress.ip_address(raw)
+    except ValueError:
+        return "unknown"
+    if address.version == 6:
+        # A home or a server holds a whole /64: count it as one visitor.
+        return str(ipaddress.ip_network(f"{address}/64", strict=False))
+    return str(address)
 
 
 def _too_many(retry_after: int, detail: str) -> ApiError:

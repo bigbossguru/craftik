@@ -33,3 +33,16 @@ def test_ready_and_counting_jobs(client: TestClient, worker: dramatiq.Worker) ->
     assert 'craftik_jobs_total{error_code="",kind="pages",status="done"} 1.0' in text
     assert 'kind="pages",status="failed"} 1.0' in text
     assert 'craftik_queue_messages{queue="pdf"}' in text
+
+
+def test_a_crash_is_counted_as_500(client: TestClient) -> None:
+    app = client.app
+
+    @app.get("/api/v1/boom")  # type: ignore[attr-defined, untyped-decorator]
+    def boom() -> None:
+        raise RuntimeError("disk full")
+
+    crashing = TestClient(app, raise_server_exceptions=False)
+    assert crashing.get("/api/v1/boom").status_code == 500
+    text = render_metrics(client.app.state.redis)  # type: ignore[attr-defined]
+    assert 'craftik_http_requests_total{method="GET",route="/api/v1/boom",status="500"}' in text

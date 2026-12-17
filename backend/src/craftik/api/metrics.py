@@ -17,6 +17,8 @@ from starlette.responses import Response
 from craftik.jobs.store import JOB_OUTCOMES_KEY, SEP
 
 QUEUES = ("pdf", "images")
+METHODS = {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"}
+"""Any other method is counted as "other": a label must not take arbitrary values."""
 
 HTTP = CollectorRegistry()
 REQUESTS = Counter(
@@ -36,11 +38,16 @@ async def track_requests(
 ) -> Response:
     """Count requests by route template (never the concrete path: it holds file ids)."""
     started = time.perf_counter()
-    response = await call_next(request)
-    route = getattr(request.scope.get("route"), "path", "unmatched")
-    REQUESTS.labels(request.method, route, str(response.status_code)).inc()
-    LATENCY.labels(route).observe(time.perf_counter() - started)
-    return response
+    status = "500"  # an exception below becomes a 500 further out: count it as one
+    try:
+        response = await call_next(request)
+        status = str(response.status_code)
+        return response
+    finally:
+        route = getattr(request.scope.get("route"), "path", "unmatched")
+        method = request.method if request.method in METHODS else "other"
+        REQUESTS.labels(method, route, status).inc()
+        LATENCY.labels(route).observe(time.perf_counter() - started)
 
 
 class _Valkey(Collector):
