@@ -28,6 +28,8 @@ jobs:
       - run: uv run ruff format --check .
       - run: uv run mypy src tests
       - run: uv run pytest
+      - name: Text replacement on the PDF corpus (fails below 85 %)
+        run: uv run python -m craftik.pdf.evaluate tests/corpus/synthetic
 
   frontend:
     runs-on: ubuntu-latest
