@@ -17,7 +17,8 @@ from craftik.storage.files import FileNotFound, FileStore
 router = APIRouter(tags=["images"])
 
 Fraction = Annotated[float, Field(ge=0, le=1)]
-Side = Annotated[int, Field(ge=16, le=8000)]
+Side = Annotated[int, Field(ge=16, le=4000)]
+"""Exact crop size: up to 4000 px a side keeps 50 pictures inside the job's time."""
 
 
 class ImageModel(BaseModel):

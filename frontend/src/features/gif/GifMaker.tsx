@@ -27,6 +27,7 @@ import { rejectionFor } from "@/shared/upload/limits";
 import { uploadFile } from "@/shared/upload/uploadFile";
 import { FileDropzone } from "@/features/files/FileDropzone";
 import { Choice } from "@/features/tools/Choice";
+import { NumberField } from "@/features/tools/NumberField";
 import { ResultPanel } from "@/features/tools/ResultPanel";
 import {
   addFrame,
@@ -230,27 +231,21 @@ function SortableFrame({
         <span className="bg-paper/90 absolute top-1 left-1 rounded px-1 text-xs tabular-nums">{position + 1}</span>
       </div>
       <div className="flex items-center gap-1">
-        <label className="flex items-center gap-1 text-xs">
-          <span className="sr-only">Пауза кадра {position + 1}, секунды</span>
-          <input
-            type="number"
-            inputMode="decimal"
+        <span className="flex items-center gap-1 text-xs">
+          <NumberField
+            label={`Пауза кадра ${position + 1}, секунды`}
+            value={frame.delayMs ? frame.delayMs / 1000 : null}
             min={0.02}
             max={10}
+            decimals={2}
             step={0.1}
+            allowEmpty
             placeholder={seconds(shared)}
-            value={frame.delayMs ? frame.delayMs / 1000 : ""}
-            onChange={(e) => {
-              const value = e.target.value ? Math.round(Number(e.target.value) * 1000) : null;
-              setState((s) => setFrameDelay(s, frame.id, value && value >= 20 ? Math.min(value, 10_000) : null));
-            }}
-            className={cn(
-              "h-8 w-14 rounded-md border px-1.5 text-right tabular-nums",
-              frame.delayMs && "border-stamp text-stamp font-medium",
-            )}
+            onChange={(v) => setState((s) => setFrameDelay(s, frame.id, v === null ? null : Math.round(v * 1000)))}
+            className={cn("h-8 w-14 rounded-md px-1.5", frame.delayMs && "border-stamp text-stamp font-medium")}
           />
           с
-        </label>
+        </span>
         <Button
           variant="ghost"
           size="icon-sm"
@@ -276,25 +271,22 @@ function SettingsPanel({ state, setState }: { state: GifState; setState: SetStat
   const [color, setColor] = useState(transparent ? "#ffffff" : settings.background);
   return (
     <section aria-label="Настройки" className="grid gap-4 rounded-xl border p-4 sm:grid-cols-2">
-      <label className="space-y-1.5">
+      <div className="space-y-1.5">
         <span className="block text-sm font-medium">Пауза между кадрами</span>
         <span className="flex items-center gap-2 text-sm">
-          <input
-            type="number"
-            inputMode="decimal"
+          <NumberField
+            label="Пауза между кадрами, секунды"
+            value={settings.delay_ms / 1000}
             min={0.02}
             max={10}
+            decimals={2}
             step={0.1}
-            value={settings.delay_ms / 1000}
-            onChange={(e) => {
-              const ms = Math.round(Number(e.target.value) * 1000);
-              if (ms >= 20 && ms <= 10_000) change({ delay_ms: ms });
-            }}
-            className="h-9 w-24 rounded-lg border px-2 text-right tabular-nums"
+            onChange={(v) => v !== null && change({ delay_ms: Math.round(v * 1000) })}
+            className="w-24"
           />
           секунды
         </span>
-      </label>
+      </div>
       <div className="space-y-2">
         <Choice
           label="Повтор"
@@ -303,21 +295,17 @@ function SettingsPanel({ state, setState }: { state: GifState; setState: SetStat
           onChange={(kind) => change({ repeat: kind === "forever" ? 0 : kind === "once" ? 1 : 3 })}
         />
         {repeatKind === "n" && (
-          <label className="flex items-center gap-2 text-sm">
-            <input
-              type="number"
+          <span className="flex items-center gap-2 text-sm">
+            <NumberField
+              label="Сколько раз проиграть"
+              value={settings.repeat}
               min={2}
               max={100}
-              value={settings.repeat}
-              onChange={(e) => {
-                const n = Math.round(Number(e.target.value));
-                if (n >= 2 && n <= 100) change({ repeat: n });
-              }}
-              className="h-9 w-20 rounded-lg border px-2 text-right tabular-nums"
-              aria-label="Сколько раз проиграть"
+              onChange={(v) => v !== null && change({ repeat: v })}
+              className="w-20"
             />
             раз
-          </label>
+          </span>
         )}
       </div>
       <Choice
@@ -326,24 +314,21 @@ function SettingsPanel({ state, setState }: { state: GifState; setState: SetStat
         options={[["forward", "Вперёд"], ["boomerang", "Туда-обратно"]]}
         onChange={(direction) => change({ direction })}
       />
-      <label className="space-y-1.5">
+      <div className="space-y-1.5">
         <span className="block text-sm font-medium">Ширина</span>
         <span className="flex items-center gap-2 text-sm">
-          <input
-            type="number"
+          <NumberField
+            label="Ширина, пикселей"
+            value={settings.width}
             min={16}
             max={1200}
             step={10}
-            value={settings.width}
-            onChange={(e) => {
-              const w = Math.round(Number(e.target.value));
-              if (w >= 16 && w <= 1200) change({ width: w });
-            }}
-            className="h-9 w-24 rounded-lg border px-2 text-right tabular-nums"
+            onChange={(v) => v !== null && change({ width: v })}
+            className="w-24"
           />
           пикселей, высота — по первому кадру
         </span>
-      </label>
+      </div>
       <Choice
         label="Кадры другой формы"
         value={settings.fit}

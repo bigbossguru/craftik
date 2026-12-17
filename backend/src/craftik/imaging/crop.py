@@ -1,6 +1,7 @@
 """Batch crop: the same cut on many pictures, packed into one ZIP."""
 
 import io
+import os
 import zipfile
 from collections.abc import Iterable
 from pathlib import PurePath
@@ -22,6 +23,10 @@ _SAME = {
     "image/gif": ("PNG", "png"),
 }
 _CHOSEN = {"jpeg": ("JPEG", "jpg"), "png": ("PNG", "png"), "webp": ("WEBP", "webp")}
+
+
+class ResultTooLarge(Exception):
+    """The archive grew past the size a result may have."""
 
 
 def centered_box(width: int, height: int, ratio: float) -> Box:
@@ -46,7 +51,8 @@ def crop_picture(
         shape = size[0] / size[1] if size else ratio
         box = centered_box(w, h, shape) if shape else (0.0, 0.0, 1.0, 1.0)
     x0, y0, x1, y1 = box
-    left, top = round(min(x0, x1) * w), round(min(y0, y1) * h)
+    # Never an empty picture, even from a box with no area at an edge.
+    left, top = min(round(min(x0, x1) * w), w - 1), min(round(min(y0, y1) * h), h - 1)
     right = max(left + 1, round(max(x0, x1) * w))
     bottom = max(top + 1, round(max(y0, y1) * h))
     out = picture.crop((left, top, min(right, w), min(bottom, h)))
@@ -64,9 +70,9 @@ def _encode(picture: Image.Image, pil_format: str) -> bytes:
     if pil_format == "JPEG":
         picture.convert("RGB").save(out, "JPEG", quality=92, optimize=True)
     elif pil_format == "WEBP":
-        picture.save(out, "WEBP", quality=90)
+        picture.save(out, "WEBP", quality=90, method=2)  # method 4+ is minutes on big pictures
     else:
-        picture.save(out, "PNG", optimize=True)
+        picture.save(out, "PNG", compress_level=6)
     return out.getvalue()
 
 
@@ -81,13 +87,21 @@ def _unique(name: str, used: set[str]) -> str:
 
 
 def write_zip(
-    items: Iterable[tuple[str, str, Image.Image]], fmt: Format, target: PurePath | str
+    items: Iterable[tuple[str, str, Image.Image]],
+    fmt: Format,
+    target: PurePath | str,
+    max_bytes: int | None = None,
 ) -> None:
-    """Pack (file name, media type, cropped picture) one at a time: a picture is encoded and
-    written before the next one is made, so memory does not grow with the count."""
+    """Pack (file name, media type, cropped picture) one at a time into a file: a picture is
+    encoded and written before the next one is made, so memory does not grow with the count.
+    Stops with ResultTooLarge as soon as the archive passes max_bytes."""
     used: set[str] = set()
     with zipfile.ZipFile(target, "w", zipfile.ZIP_STORED) as archive:
         for name, media_type, picture in items:
             pil_format, ext = _CHOSEN[fmt] if fmt != "same" else _SAME[media_type]
             stem = PurePath(name).stem or "image"
-            archive.writestr(_unique(f"{stem}_cropped.{ext}", used), _encode(picture, pil_format))
+            data = _encode(picture, pil_format)
+            del picture
+            archive.writestr(_unique(f"{stem}_cropped.{ext}", used), data)
+            if max_bytes is not None and os.path.getsize(target) > max_bytes:
+                raise ResultTooLarge

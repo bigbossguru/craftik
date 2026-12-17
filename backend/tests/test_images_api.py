@@ -2,6 +2,7 @@ import io
 import zipfile
 
 import dramatiq
+import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 from test_scan_api import _upload
@@ -54,3 +55,15 @@ def test_someone_elses_picture_is_refused(client: TestClient) -> None:
     frames = [{"file_id": foreign}, {"file_id": foreign}]
     response = client.post("/api/v1/gif", json={"frames": frames})
     assert response.status_code == 404
+
+
+def test_too_large_a_result_is_named(
+    client: TestClient, worker: dramatiq.Worker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(actors, "MAX_RESULT_BYTES", 200)
+    images = [{"file_id": _upload(client, _png("red"), "a.png", "image/png")}]
+    started = client.post("/api/v1/images/crop", json={"images": images, "format": "png"})
+    worker.join()
+    dramatiq.get_broker().join(actors.image_operation.queue_name)
+    job = client.get(f"/api/v1/jobs/{started.json()['job_id']}").json()
+    assert job["status"] == "failed" and job["error_code"] == "result_too_large", job

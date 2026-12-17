@@ -15,6 +15,7 @@ const MESSAGES: Record<string, string> = {
   no_pages_left: "Нельзя удалить все страницы",
   bad_pdf: "Файл повреждён или это не PDF",
   bad_image: "Не удалось прочитать фото",
+  result_too_large: "Результат получается слишком большим: выберите меньше файлов или меньший размер",
 };
 
 export function messageFor(code: string): string {

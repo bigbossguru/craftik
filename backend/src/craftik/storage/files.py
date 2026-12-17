@@ -62,6 +62,11 @@ class FileStore:
         self._tmp = root / ".tmp"
         self._tmp.mkdir(parents=True, exist_ok=True)
 
+    def scratch(self) -> Path:
+        """A path for a large result being built on the storage volume (not in memory);
+        the caller removes it, and the hourly purge of partial files catches leftovers."""
+        return self._tmp / f"scratch-{secrets.token_urlsafe(16)}"
+
     def save(
         self,
         owner_id: str,

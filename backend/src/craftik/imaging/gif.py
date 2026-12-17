@@ -2,6 +2,7 @@
 
 import io
 import logging
+import math
 import shutil
 import subprocess
 from collections.abc import Iterable
@@ -15,6 +16,9 @@ log = logging.getLogger(__name__)
 
 MAX_SIDE = 1200
 """Neither side of a GIF goes past this: 200 frames of it already weigh ~300 MB in memory."""
+PIXEL_BUDGET = 60_000_000
+"""Frames × width × height of one GIF at most: many large frames are scaled down to fit, so
+one GIF stays around 120 MB of worker memory and well inside the job's time."""
 GIFSICLE_TIMEOUT_S = 120
 
 Quality = Literal["high", "balanced", "small"]
@@ -76,14 +80,28 @@ def _to_palette(frame: Image.Image, colors: int) -> Image.Image:
     return out
 
 
-def build_gif(frames: Iterable[Frame], settings: GifSettings) -> bytes:
-    """Frames are taken one at a time and kept only as palette images (1 byte a pixel)."""
+def build_gif(frames: Iterable[Frame], settings: GifSettings, count: int | None = None) -> bytes:
+    """Frames are taken one at a time and kept only as palette images (1 byte a pixel).
+    With the number of frames known, the size is reduced to keep within PIXEL_BUDGET."""
+    raw = _encode(frames, settings, count)  # the frames are freed before gifsicle runs
+    return optimize(raw, settings.quality)
+
+
+def _fit_budget(size: tuple[int, int], count: int | None) -> tuple[int, int]:
+    w, h = size
+    if not count or count * w * h <= PIXEL_BUDGET:
+        return size
+    scale = math.sqrt(PIXEL_BUDGET / (count * w * h))
+    return max(1, int(w * scale + 1e-9)), max(1, int(h * scale + 1e-9))
+
+
+def _encode(frames: Iterable[Frame], settings: GifSettings, count: int | None) -> bytes:
     colors = COLORS[settings.quality]
     size: tuple[int, int] | None = None
     placed: list[Image.Image] = []
     delays: list[int] = []
     for picture, delay in frames:
-        size = size or _canvas(picture, settings.width)
+        size = size or _fit_budget(_canvas(picture, settings.width), count)
         placed.append(_to_palette(_place(picture, size, settings), colors))
         delays.append(delay or settings.delay_ms)
     order = list(range(len(placed)))
@@ -101,7 +119,8 @@ def build_gif(frames: Iterable[Frame], settings: GifSettings) -> bytes:
         duration=[delays[i] for i in order],
         **options,
     )
-    return optimize(out.getvalue(), settings.quality)
+    placed.clear()
+    return out.getvalue()
 
 
 def optimize(data: bytes, quality: Quality) -> bytes:

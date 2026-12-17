@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
-from craftik.imaging.crop import centered_box, crop_picture, write_zip
+from craftik.imaging.crop import ResultTooLarge, centered_box, crop_picture, write_zip
 from craftik.imaging.pictures import open_picture
 
 
@@ -50,3 +50,15 @@ def test_zip_keeps_every_file_and_the_chosen_format(tmp_path: Path) -> None:
     with zipfile.ZipFile(target) as archive:
         assert archive.namelist() == ["a_cropped.png"]
         assert Image.open(archive.open("a_cropped.png")).format == "PNG"
+
+
+def test_box_with_no_area_still_gives_a_picture() -> None:
+    assert crop_picture(Image.new("RGB", (20, 20)), (1, 1, 1, 1)).size == (1, 1)
+
+
+def test_zip_stops_once_it_grows_past_the_limit(tmp_path: Path) -> None:
+    noise = Image.effect_noise((300, 300), 80).convert("RGB")
+    with pytest.raises(ResultTooLarge):
+        write_zip(
+            [("a.png", "image/png", noise)] * 5, "png", tmp_path / "out.zip", max_bytes=100_000
+        )

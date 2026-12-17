@@ -14,6 +14,7 @@ import { rejectionFor } from "@/shared/upload/limits";
 import { uploadFile } from "@/shared/upload/uploadFile";
 import { FileDropzone } from "@/features/files/FileDropzone";
 import { Choice } from "@/features/tools/Choice";
+import { NumberField } from "@/features/tools/NumberField";
 import { ResultPanel } from "@/features/tools/ResultPanel";
 
 import { BoxEditor } from "./BoxEditor";
@@ -266,18 +267,7 @@ function Pixels({
   onChange: (v: number) => void;
 }) {
   return (
-    <input
-      type="number"
-      min={min}
-      max={max}
-      aria-label={label}
-      value={value}
-      onChange={(e) => {
-        const v = Math.round(Number(e.target.value));
-        if (v >= min && v <= max) onChange(v);
-      }}
-      className="h-9 w-20 rounded-lg border px-2 text-right tabular-nums"
-    />
+    <NumberField label={label} value={value} min={min} max={max} onChange={(v) => v !== null && onChange(v)} className="w-20" />
   );
 }
 
@@ -323,9 +313,9 @@ function OptionsPanel({ options, onChange }: { options: CropOptions; onChange: (
         <fieldset className="space-y-1.5">
           <legend className="text-sm font-medium">Размер</legend>
           <span className="flex items-center gap-2 text-sm">
-            <Pixels min={16} max={8000} label="Ширина, пикселей" value={options.size[0]} onChange={(w) => onChange({ size: [w, options.size[1]] })} />
+            <Pixels min={16} max={4000} label="Ширина, пикселей" value={options.size[0]} onChange={(w) => onChange({ size: [w, options.size[1]] })} />
             ×
-            <Pixels min={16} max={8000} label="Высота, пикселей" value={options.size[1]} onChange={(h) => onChange({ size: [options.size[0], h] })} />
+            <Pixels min={16} max={4000} label="Высота, пикселей" value={options.size[1]} onChange={(h) => onChange({ size: [options.size[0], h] })} />
             пикселей
           </span>
         </fieldset>

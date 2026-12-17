@@ -4,7 +4,6 @@ import hashlib
 import io
 import json
 import logging
-import tempfile
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import timedelta
@@ -19,7 +18,7 @@ from redis import Redis
 
 from craftik.imaging import gif as gif_
 from craftik.imaging.a4 import A4Settings, build_pdf
-from craftik.imaging.crop import Box, crop_picture, write_zip
+from craftik.imaging.crop import Box, ResultTooLarge, crop_picture, write_zip
 from craftik.imaging.pictures import open_picture
 from craftik.imaging.scan import (
     DETECT_SIZE,
@@ -39,7 +38,7 @@ from craftik.pdf.editor import AddImage, AnyOp, Op, apply_ops
 from craftik.pdf.pages import edit_pages
 from craftik.pdf.protect import protect, unlock
 from craftik.settings import load_settings
-from craftik.storage.files import CHUNK_SIZE, FileMeta, FileNotFound, FileStore
+from craftik.storage.files import CHUNK_SIZE, FileMeta, FileNotFound, FileStore, FileTooLarge
 from craftik.storage.sniff import RESULT_MEDIA_TYPES
 
 log = logging.getLogger(__name__)
@@ -353,10 +352,11 @@ def _image_operation(job_id: str, owner_id: str, kind: str) -> None:
                 for number, frame in enumerate(frames):
                     _, picture = _picture(ctx, owner_id, frame["file_id"], GIF_SOURCE_SIDE)
                     yield picture, frame.get("delay_ms")
+                    del picture
                     ctx.jobs.update(job_id, progress=0.05 + 0.8 * (number + 1) / len(frames))
 
             settings = gif_.GifSettings.model_validate(params.get("settings") or {})
-            data = gif_.build_gif(gif_frames(), settings)
+            data = gif_.build_gif(gif_frames(), settings, count=len(frames))
             result = ctx.files.save(owner_id, "Анимация.gif", io.BytesIO(data), MAX_RESULT_BYTES)
         else:
             images = params["images"]
@@ -367,21 +367,30 @@ def _image_operation(job_id: str, owner_id: str, kind: str) -> None:
                 for number, item in enumerate(images):
                     meta, picture = _picture(ctx, owner_id, item["file_id"])
                     box = cast(Box, tuple(item["box"])) if item.get("box") else None
-                    yield meta.name, meta.media_type, crop_picture(picture, box, ratio, size)
+                    out = crop_picture(picture, box, ratio, size)
+                    del picture  # the next picture is not opened while this one is held
+                    yield meta.name, meta.media_type, out
+                    del out
                     ctx.jobs.update(job_id, progress=0.05 + 0.85 * (number + 1) / len(images))
 
-            with tempfile.TemporaryDirectory() as tmp:
-                target = f"{tmp}/crop.zip"
-                write_zip(cropped(), params.get("format", "same"), target)
-                with open(target, "rb") as archive:
+            # Built on the storage volume: /tmp in the worker is memory (tmpfs).
+            target = ctx.files.scratch()
+            try:
+                write_zip(cropped(), params.get("format", "same"), target, MAX_RESULT_BYTES)
+                with target.open("rb") as archive:
                     result = ctx.files.save(
                         owner_id, "Кадрирование.zip", archive, MAX_RESULT_BYTES, RESULT_MEDIA_TYPES
                     )
+            finally:
+                target.unlink(missing_ok=True)
     except PdfOperationError as error:
         ctx.jobs.update(job_id, status=JobStatus.failed, error_code=error.code)
         return
     except FileNotFound:
         ctx.jobs.update(job_id, status=JobStatus.failed, error_code="file_not_found")
+        return
+    except (ResultTooLarge, FileTooLarge):
+        ctx.jobs.update(job_id, status=JobStatus.failed, error_code="result_too_large")
         return
     except OSError:  # a picture the decoder cannot read, or too large
         ctx.jobs.update(job_id, status=JobStatus.failed, error_code="bad_image")

@@ -28,7 +28,13 @@ def open_picture(data: bytes, max_side: int | None = None) -> Image.Image:
                 picture.draft("RGB", (max_side, max_side))
             upright = ImageOps.exif_transpose(picture)
             alpha = upright.mode in ("RGBA", "LA", "PA") or "transparency" in upright.info
-            result = upright.convert("RGBA" if alpha else "RGB")
+            mode = "RGBA" if alpha else "RGB"
+            result = (
+                upright
+                if upright.mode == mode and upright is not picture
+                else upright.convert(mode)
+            )
+            del upright  # one full-size copy at a time
     except Image.DecompressionBombError as error:
         raise UnreadableImage("too many pixels") from error
     if max_side:

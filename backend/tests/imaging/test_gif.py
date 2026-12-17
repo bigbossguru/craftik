@@ -1,8 +1,10 @@
 import io
 
 import numpy as np
+import pytest
 from PIL import Image
 
+from craftik.imaging import gif
 from craftik.imaging.gif import GifSettings, build_gif
 
 
@@ -76,3 +78,12 @@ def test_smaller_quality_gives_a_smaller_file() -> None:
     high = build_gif(frames, GifSettings(width=400, quality="high"))
     small = build_gif(frames, GifSettings(width=400, quality="small"))
     assert len(small) < len(high) * 0.8
+
+
+def test_many_large_frames_are_scaled_into_the_pixel_budget(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(gif, "PIXEL_BUDGET", 10 * 100 * 75)
+    frames = [(_solid("red" if n % 2 else "blue"), None) for n in range(10)]  # 400 x 300
+    out = _frames(build_gif(frames, GifSettings(width=400), count=10))
+    assert len(out) == 10 and {f.size for f in out} == {(100, 75)}
