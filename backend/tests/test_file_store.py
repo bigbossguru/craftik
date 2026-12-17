@@ -1,5 +1,6 @@
 import io
 import os
+import zipfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -7,6 +8,7 @@ import fakeredis
 import pytest
 
 from craftik.storage.files import FileNotFound, FileStore, FileTooLarge, UnsupportedType
+from craftik.storage.sniff import RESULT_MEDIA_TYPES
 
 FIXTURES = Path(__file__).parent / "fixtures"
 PDF = (FIXTURES / "sample.pdf").read_bytes()
@@ -162,3 +164,17 @@ def test_purge_during_save_keeps_the_new_file(
     monkeypatch.setattr("craftik.storage.files.os.replace", replace_then_purge)
     meta = store.save("owner", "a.pdf", io.BytesIO(PDF), MAX)
     assert store.get(meta.id, "owner").id == meta.id
+
+
+def _zip() -> bytes:
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as archive:
+        archive.writestr("a.txt", "hello")
+    return out.getvalue()
+
+
+def test_zip_is_stored_only_as_a_result(store: FileStore) -> None:
+    with pytest.raises(UnsupportedType):
+        store.save("owner", "upload.zip", io.BytesIO(_zip()), MAX)
+    meta = store.save("owner", "out.zip", io.BytesIO(_zip()), MAX, allowed=RESULT_MEDIA_TYPES)
+    assert meta.media_type == "application/zip"

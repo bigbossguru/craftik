@@ -12,7 +12,7 @@ from typing import BinaryIO
 from pydantic import BaseModel
 from redis import Redis
 
-from craftik.storage.sniff import detect_media_type
+from craftik.storage.sniff import ALLOWED_MEDIA_TYPES, detect_media_type
 
 log = logging.getLogger(__name__)
 
@@ -62,11 +62,23 @@ class FileStore:
         self._tmp = root / ".tmp"
         self._tmp.mkdir(parents=True, exist_ok=True)
 
-    def save(self, owner_id: str, name: str, source: BinaryIO, max_bytes: int) -> FileMeta:
+    def scratch(self) -> Path:
+        """A path for a large result being built on the storage volume (not in memory);
+        the caller removes it, and the hourly purge of partial files catches leftovers."""
+        return self._tmp / f"scratch-{secrets.token_urlsafe(16)}"
+
+    def save(
+        self,
+        owner_id: str,
+        name: str,
+        source: BinaryIO,
+        max_bytes: int,
+        allowed: frozenset[str] = ALLOWED_MEDIA_TYPES,
+    ) -> FileMeta:
         file_id = secrets.token_urlsafe(16)
         tmp_path = self._tmp / file_id
         try:
-            size, media_type = self._write(source, tmp_path, max_bytes)
+            size, media_type = self._write(source, tmp_path, max_bytes, allowed)
             now = self.clock()
             meta = FileMeta(
                 id=file_id,
@@ -123,13 +135,15 @@ class FileStore:
             log.info("purged %d files", purged)
         return purged
 
-    def _write(self, source: BinaryIO, target: Path, max_bytes: int) -> tuple[int, str]:
+    def _write(
+        self, source: BinaryIO, target: Path, max_bytes: int, allowed: frozenset[str]
+    ) -> tuple[int, str]:
         size = 0
         media_type: str | None = None
         with target.open("wb") as out:
             while chunk := source.read(CHUNK_SIZE):
                 if media_type is None:
-                    media_type = detect_media_type(chunk)
+                    media_type = detect_media_type(chunk, allowed)
                     if media_type is None:
                         raise UnsupportedType
                 size += len(chunk)

@@ -73,6 +73,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/gif": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Make Gif
+         * @description An animated GIF from the pictures, in order: «Анимация.gif».
+         */
+        post: operations["make_gif"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/health": {
         parameters: {
             query?: never;
@@ -84,6 +104,26 @@ export interface paths {
         get: operations["health"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/images/crop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Crop Images
+         * @description Every picture cut the same way, packed into «Кадрирование.zip».
+         */
+        post: operations["crop_images"];
         delete?: never;
         options?: never;
         head?: never;
@@ -447,6 +487,36 @@ export interface components {
              */
             strength: number;
         };
+        /** CropImage */
+        CropImage: {
+            /** Box */
+            box?: [
+                number,
+                number,
+                number,
+                number
+            ] | null;
+            /** File Id */
+            file_id: string;
+        };
+        /** CropIn */
+        CropIn: {
+            /**
+             * Format
+             * @default same
+             * @enum {string}
+             */
+            format: "same" | "jpeg" | "png" | "webp";
+            /** Images */
+            images: components["schemas"]["CropImage"][];
+            /** Ratio */
+            ratio?: number | null;
+            /** Size */
+            size?: [
+                number,
+                number
+            ] | null;
+        };
         /** DeleteImage */
         DeleteImage: {
             /**
@@ -499,6 +569,71 @@ export interface components {
             name: string;
             /** Size */
             size: number;
+        };
+        /** GifFrame */
+        GifFrame: {
+            /** Delay Ms */
+            delay_ms?: number | null;
+            /** File Id */
+            file_id: string;
+        };
+        /** GifIn */
+        GifIn: {
+            /** Frames */
+            frames: components["schemas"]["GifFrame"][];
+            /**
+             * @default {
+             *       "background": "#ffffff",
+             *       "delay_ms": 500,
+             *       "direction": "forward",
+             *       "fit": "pad",
+             *       "quality": "balanced",
+             *       "repeat": 0,
+             *       "width": 480
+             *     }
+             */
+            settings: components["schemas"]["GifSettings"];
+        };
+        /** GifSettings */
+        GifSettings: {
+            /**
+             * Background
+             * @default #ffffff
+             */
+            background: string;
+            /**
+             * Delay Ms
+             * @default 500
+             */
+            delay_ms: number;
+            /**
+             * Direction
+             * @default forward
+             * @enum {string}
+             */
+            direction: "forward" | "boomerang";
+            /**
+             * Fit
+             * @default pad
+             * @enum {string}
+             */
+            fit: "pad" | "crop";
+            /**
+             * Quality
+             * @default balanced
+             * @enum {string}
+             */
+            quality: "high" | "balanced" | "small";
+            /**
+             * Repeat
+             * @default 0
+             */
+            repeat: number;
+            /**
+             * Width
+             * @default 480
+             */
+            width: number;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -891,6 +1026,39 @@ export interface operations {
             };
         };
     };
+    make_gif: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GifIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobStarted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     health: {
         parameters: {
             query?: never;
@@ -909,6 +1077,39 @@ export interface operations {
                     "application/json": {
                         [key: string]: string;
                     };
+                };
+            };
+        };
+    };
+    crop_images: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CropIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobStarted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

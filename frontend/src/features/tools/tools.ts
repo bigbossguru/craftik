@@ -60,7 +60,7 @@ export const TOOLS: Tool[] = [
     title: "Создать GIF",
     description: "Анимация из картинок: паузы, повторы, «туда-обратно»",
     icon: Film,
-    ready: false,
+    ready: true,
     accepts: "image",
   },
   {
@@ -68,7 +68,7 @@ export const TOOLS: Tool[] = [
     title: "Пакетное кадрирование",
     description: "Обрежьте десятки изображений одним действием",
     icon: Crop,
-    ready: false,
+    ready: true,
     accepts: "image",
   },
 ];

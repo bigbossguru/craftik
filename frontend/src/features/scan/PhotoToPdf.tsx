@@ -25,6 +25,7 @@ import { createLimiter } from "@/shared/limit";
 import { rejectionFor } from "@/shared/upload/limits";
 import { uploadFile } from "@/shared/upload/uploadFile";
 import { FileDropzone } from "@/features/files/FileDropzone";
+import { Choice } from "@/features/tools/Choice";
 import { ResultPanel } from "@/features/tools/ResultPanel";
 import { CornerEditor } from "./CornerEditor";
 import { preparePhoto } from "./prepare";
@@ -332,40 +333,6 @@ function SortableSheet({
         </Button>
       </div>
     </li>
-  );
-}
-
-function Choice<T extends string | number>({
-  label,
-  value,
-  options,
-  onChange,
-}: {
-  label: string;
-  value: T;
-  options: [T, string][];
-  onChange: (v: T) => void;
-}) {
-  return (
-    <fieldset className="space-y-1.5">
-      <legend className="text-sm font-medium">{label}</legend>
-      <div className="flex flex-wrap gap-1">
-        {options.map(([v, text]) => (
-          <button
-            key={String(v)}
-            type="button"
-            aria-pressed={value === v}
-            onClick={() => onChange(v)}
-            className={cn(
-              "h-9 rounded-lg border px-3 text-sm",
-              value === v ? "border-stamp bg-stamp/10 text-stamp font-medium" : "hover:bg-muted",
-            )}
-          >
-            {text}
-          </button>
-        ))}
-      </div>
-    </fieldset>
   );
 }
 
