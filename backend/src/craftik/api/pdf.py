@@ -11,6 +11,7 @@ from craftik.api.owner import OwnerDep
 from craftik.jobs.actors import pdf_operation
 from craftik.pdf.analyze import DocumentStructure
 from craftik.pdf.cache import load_structure
+from craftik.pdf.editor import Op
 from craftik.storage.files import FileNotFound, FileStore
 
 router = APIRouter(prefix="/pdf", tags=["pdf"])
@@ -38,6 +39,10 @@ class ProtectIn(BaseModel):
 
 class UnlockIn(BaseModel):
     password: Password
+
+
+class EditIn(BaseModel):
+    ops: list[Op] = Field(min_length=1, max_length=500)
 
 
 def _own_pdf(files: FileStore, owner: str, file_id: str) -> None:
@@ -115,3 +120,16 @@ def get_structure(file_id: str, owner: OwnerDep, files: FileStoreDep, redis: Red
     if data is None:
         raise ApiError(404, "not_analyzed", "Документ ещё не проанализирован")
     return Response(content=data, media_type="application/json")
+
+
+@router.post(
+    "/{file_id}/edit",
+    operation_id="edit_pdf",
+    status_code=status.HTTP_202_ACCEPTED,
+    response_model=JobStarted,
+)
+def edit_pdf(
+    file_id: str, body: EditIn, owner: OwnerDep, files: FileStoreDep, jobs: JobStoreDep
+) -> JobStarted:
+    """Apply editor operations in order; the job result reports each failed one."""
+    return _start(files, jobs, owner, file_id, "edit", body.model_dump(mode="json"))

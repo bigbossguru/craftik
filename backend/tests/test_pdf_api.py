@@ -1,5 +1,6 @@
 # mypy: disallow-untyped-calls=False
 # (PyMuPDF is only partly typed.)
+import json
 from pathlib import Path
 
 import dramatiq
@@ -109,3 +110,42 @@ def test_analyze_then_read_structure(client: TestClient, worker: dramatiq.Worker
     assert structure["signed"] is False
     stranger = TestClient(client.app)
     assert stranger.get(f"/api/v1/pdf/{file_id}/structure").json()["code"] == "file_not_found"
+
+
+WORD = Path(__file__).parent / "corpus" / "synthetic" / "word-00-contract-times-new-roman-12.pdf"
+
+
+def _date_target() -> dict[str, object]:
+    from craftik.pdf.analyze import analyze
+
+    span = next(s for s in analyze(WORD.read_bytes()).pages[0].spans if "16.12.2026" in s.text)
+    i = span.text.index("16.12.2026")
+    return {"op": "replace_text", "page": 0, "x": span.char_x[i], "y": span.y, "old": "16.12.2026"}
+
+
+def test_edit_job_reports_per_operation(client: TestClient, worker: dramatiq.Worker) -> None:
+    file_id = _upload(client, WORD.read_bytes(), "Договор.pdf")
+    ops = [{**_date_target(), "text": "17.12.2026"}, {**_date_target(), "old": "99", "text": "1"}]
+    started = client.post(f"/api/v1/pdf/{file_id}/edit", json={"ops": ops}).json()
+    worker.join()
+    job = _finish(client, started)
+    assert job["status"] == "done", job
+    report = job["result"]
+    assert report["applied"] == "1"  # type: ignore[index]
+    assert json.loads(report["failed"]) == [{"index": 1, "error": "stale_target"}]  # type: ignore[index]
+    meta = client.get(f"/api/v1/files/{job['result_file_id']}/meta").json()
+    assert meta["name"] == "Договор_edited.pdf"
+
+
+def test_add_image_from_foreign_file_refused(client: TestClient, worker: dramatiq.Worker) -> None:
+    file_id = _upload(client, WORD.read_bytes(), "a.pdf")
+    stranger = TestClient(client.app)
+    foreign = stranger.post("/api/v1/files", files={"file": ("s.png", PNG, "image/png")}).json()[
+        "id"
+    ]
+    op = {"op": "add_image", "page": 0, "rect": [400, 40, 480, 100], "file_id": foreign}
+    started = client.post(f"/api/v1/pdf/{file_id}/edit", json={"ops": [op]}).json()
+    worker.join()
+    job = _finish(client, started)
+    assert job["status"] == "failed"
+    assert json.loads(job["result"]["failed"]) == [{"index": 0, "error": "file_not_found"}]  # type: ignore[index]

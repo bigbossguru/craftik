@@ -2,12 +2,14 @@
 
 import hashlib
 import io
+import json
 import logging
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
 
 import dramatiq
+from pydantic import TypeAdapter
 from redis import Redis
 
 from craftik.jobs import broker as _broker  # noqa: F401  (configures the broker first)
@@ -15,6 +17,7 @@ from craftik.jobs.store import JobStatus, JobStore
 from craftik.pdf import PdfOperationError, result_name
 from craftik.pdf.analyze import analyze
 from craftik.pdf.cache import save_structure
+from craftik.pdf.editor import AddImage, AnyOp, Op, apply_ops
 from craftik.pdf.pages import edit_pages
 from craftik.pdf.protect import protect, unlock
 from craftik.settings import load_settings
@@ -77,7 +80,23 @@ def checksum_file(job_id: str, file_id: str, owner_id: str) -> None:
 MAX_RESULT_BYTES = 4 * load_settings().max_upload_bytes
 """A result may be a little larger than its input (e.g. after decryption)."""
 
-SUFFIXES = {"pages": "_edited", "protect": "_protected", "unlock": "_unlocked"}
+SUFFIXES = {"pages": "_edited", "edit": "_edited", "protect": "_protected", "unlock": "_unlocked"}
+EDIT_IMAGE_TYPES = {"image/png", "image/jpeg", "image/webp"}
+_OPS = TypeAdapter(list[Op])
+
+
+def _owned_images(ctx: JobContext, owner_id: str, ops: list[AnyOp]) -> dict[str, bytes]:
+    """Images for add_image: only the owner's own image files; others stay missing."""
+    images: dict[str, bytes] = {}
+    for op in ops:
+        if isinstance(op, AddImage) and op.file_id not in images:
+            try:
+                meta = ctx.files.get(op.file_id, owner_id)
+            except FileNotFound:
+                continue
+            if meta.media_type in EDIT_IMAGE_TYPES:
+                images[op.file_id] = ctx.files.path(meta).read_bytes()
+    return images
 
 
 def _run(kind: str, data: bytes, params: dict[str, Any]) -> bytes:
@@ -134,7 +153,23 @@ def _pdf_operation(job_id: str, file_id: str, owner_id: str, kind: str) -> None:
                 job_id, status=JobStatus.done, progress=1.0, result={"structure": "ready"}
             )
             return
-        out = _run(kind, data, params)
+        report: dict[str, str] | None = None
+        if kind == "edit":
+            ops = _OPS.validate_python(params["ops"])
+            out, results = apply_ops(data, ops, _owned_images(ctx, owner_id, ops))
+            failed = [{"index": i, "error": r.error} for i, r in enumerate(results) if not r.ok]
+            report = {
+                "applied": str(len(results) - len(failed)),
+                "font_substituted": str(sum(r.ok and r.font_substituted for r in results)),
+                "failed": json.dumps(failed),
+            }
+            if len(failed) == len(results):
+                ctx.jobs.update(
+                    job_id, status=JobStatus.failed, error_code="nothing_applied", result=report
+                )
+                return
+        else:
+            out = _run(kind, data, params)
         ctx.jobs.update(job_id, progress=0.9)
         result = ctx.files.save(
             owner_id, result_name(meta.name, SUFFIXES[kind]), io.BytesIO(out), MAX_RESULT_BYTES
@@ -145,4 +180,6 @@ def _pdf_operation(job_id: str, file_id: str, owner_id: str, kind: str) -> None:
     except FileNotFound:
         ctx.jobs.update(job_id, status=JobStatus.failed, error_code="file_not_found")
         return
-    ctx.jobs.update(job_id, status=JobStatus.done, progress=1.0, result_file_id=result.id)
+    ctx.jobs.update(
+        job_id, status=JobStatus.done, progress=1.0, result_file_id=result.id, result=report
+    )
