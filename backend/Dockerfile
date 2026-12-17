@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM python:3.13-slim AS build
+FROM python:3.15-slim AS build
 COPY --from=ghcr.io/astral-sh/uv:0.12.18 /uv /bin/uv
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=0
 WORKDIR /app
@@ -13,7 +13,7 @@ RUN --mount=type=cache,target=/root/.cache/uv uv sync --locked --no-dev --no-edi
 COPY tools/fetch_fonts.py ./tools/
 RUN /app/.venv/bin/python tools/fetch_fonts.py /app/fonts
 
-FROM python:3.13-slim
+FROM python:3.15-slim
 # gifsicle optimises GIFs from the GIF maker (without it they are just larger).
 RUN apt-get update \
     && apt-get install -y --no-install-recommends gifsicle \
