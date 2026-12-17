@@ -69,7 +69,16 @@ def context() -> JobContext:
     return _context
 
 
-@dramatiq.actor(max_retries=0)
+QUICK = "pdf"
+"""PDF work a person waits for at the screen (pages, passwords, analysis, edits): seconds."""
+HEAVY = "images"
+"""Photos, GIFs and crops: heavy, so they get their own workers and never hold up QUICK."""
+
+# OpenCV would use every core for each job; jobs already run side by side.
+cv2.setNumThreads(2)
+
+
+@dramatiq.actor(max_retries=0, queue_name=QUICK)
 def checksum_file(job_id: str, file_id: str, owner_id: str) -> None:
     """Diagnostic job proving the queue end to end: SHA-256 of an uploaded file."""
     ctx = context()
@@ -137,7 +146,7 @@ def _run(kind: str, data: bytes, params: dict[str, Any]) -> bytes:
 PDF_TIME_LIMIT_MS = 120_000
 
 
-@dramatiq.actor(max_retries=0, time_limit=PDF_TIME_LIMIT_MS)
+@dramatiq.actor(max_retries=0, time_limit=PDF_TIME_LIMIT_MS, queue_name=QUICK)
 def pdf_operation(job_id: str, file_id: str, owner_id: str, kind: str) -> None:
     """Page editing and passwords. Parameters (possibly a password) come from the job store,
     never from the queue message, and nothing escapes this function: a failure is recorded
@@ -237,7 +246,7 @@ def _scan_page(
     return enhance(image, mode, strength)
 
 
-@dramatiq.actor(max_retries=0, time_limit=PDF_TIME_LIMIT_MS * 3)
+@dramatiq.actor(max_retries=0, time_limit=PDF_TIME_LIMIT_MS * 3, queue_name=HEAVY)
 def scan_operation(job_id: str, owner_id: str, kind: str) -> None:
     """Photos of documents: find the sheet, preview the result, build the A4 PDF."""
     try:
@@ -322,7 +331,7 @@ def _picture(
     return meta, open_picture(ctx.files.path(meta).read_bytes(), max_side)
 
 
-@dramatiq.actor(max_retries=0, time_limit=IMAGE_TIME_LIMIT_MS)
+@dramatiq.actor(max_retries=0, time_limit=IMAGE_TIME_LIMIT_MS, queue_name=HEAVY)
 def image_operation(job_id: str, owner_id: str, kind: str) -> None:
     """Pictures in, one file out: an animated GIF, or a ZIP of cropped pictures."""
     try:

@@ -34,13 +34,26 @@ services:
     networks: [internal, edge]
 
   # Untrusted files are parsed here: no internet, read-only filesystem, bounded resources.
+  # Photos, GIFs and crops (queue "images"): heavy, may take minutes.
   worker:
     <<: *backend
-    command: ["dramatiq", "craftik.jobs.actors", "--processes", "2", "--threads", "2"]
+    command: ["dramatiq", "craftik.jobs.actors", "--queues", "images", "--processes", "2", "--threads", "2"]
     read_only: true
     tmpfs: [/tmp]
-    mem_limit: 1g
+    # 4 jobs side by side, a phone photo peaks at ~300 MB each (measured, docs 7.12)
+    mem_limit: 1536m
     pids_limit: 256
+    networks: [internal]
+
+  # PDF pages, passwords, analysis and edits (queue "pdf"): a person waits for these at the
+  # screen, so they never queue behind photos. Same isolation as the worker above.
+  worker-pdf:
+    <<: *backend
+    command: ["dramatiq", "craftik.jobs.actors", "--queues", "pdf", "--processes", "1", "--threads", "4"]
+    read_only: true
+    tmpfs: [/tmp]
+    mem_limit: 768m
+    pids_limit: 128
     networks: [internal]
 
   cleaner:
