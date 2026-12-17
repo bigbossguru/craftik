@@ -2,3 +2,4 @@
 /tests/corpus/real/*
 !/tests/corpus/real/.gitkeep
 /fonts/
+requirements-audit.txt
