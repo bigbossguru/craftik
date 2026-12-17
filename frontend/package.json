@@ -32,7 +32,7 @@
   },
   "devDependencies": {
     "@playwright/test": "^1.66.0",
-    "@tailwindcss/turbopack": "4.3.3",
+    "@tailwindcss/turbopack": "4.3.5",
     "@techstark/opencv-js": "5.0.0-release.1",
     "@testing-library/jest-dom": "^8.0.0",
     "@testing-library/react": "^16.3.3",
@@ -45,7 +45,7 @@
     "eslint-config-next": "16.5.1",
     "jsdom": "^31.3.0",
     "openapi-typescript": "^7.13.0",
-    "tailwindcss": "4.3.3",
+    "tailwindcss": "4.3.5",
     "typescript": "^5",
     "vitest": "^5.1.2"
   },
