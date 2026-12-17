@@ -16,6 +16,7 @@ const eslintConfig = defineConfig([
     "public/pdf.worker.min.mjs",
     // Copied from @techstark/opencv-js by scripts/copy-opencv.mjs.
     "public/opencv.js",
+    "public/opencv.mjs",
   ]),
 ]);
 

@@ -13,12 +13,15 @@ export type DetectReply = { ready: true } | { failed: true } | { frame: Frame };
 
 const scope = self as unknown as DedicatedWorkerGlobalScope;
 
-/** OpenCV.js is a 13 MB UMD script; a module worker cannot importScripts, so evaluate it. */
+/** OpenCV.js (13 MB), wrapped as an ES module by scripts/copy-opencv.mjs and left out of the
+ * bundle: imported from the site at run time, without eval. */
+const OPENCV_URL = "/opencv.mjs";
+
 async function loadCv(): Promise<Cv> {
-  const source = await (await fetch("/opencv.js")).text();
-  const umd = { exports: {} as unknown };
-  new Function("module", "exports", source)(umd, umd.exports);
-  return (await (umd.exports as Promise<Cv>)) as Cv;
+  const loaded = (await import(/* webpackIgnore: true */ /* turbopackIgnore: true */ OPENCV_URL)) as {
+    default: Promise<Cv> | Cv;
+  };
+  return await loaded.default;
 }
 
 function order(points: [number, number][]): [number, number][] {

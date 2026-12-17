@@ -19,9 +19,15 @@ export default defineConfig({
   reporter: CI ? [["github"], ["html", { open: "never" }]] : "list",
   use: { baseURL: "http://localhost:3000", trace: "retain-on-failure" },
   projects: [
-    { name: "chromium-desktop", use: { ...devices["Desktop Chrome"] } },
-    { name: "webkit-iphone", use: { ...devices["iPhone 17"] } },
-    { name: "chromium-galaxy-s23", use: galaxyS23 },
+    { name: "chromium-desktop", use: { ...devices["Desktop Chrome"] }, testIgnore: /csp\.spec/ },
+    { name: "webkit-iphone", use: { ...devices["iPhone 17"] }, testIgnore: /csp\.spec/ },
+    { name: "chromium-galaxy-s23", use: galaxyS23, testIgnore: /csp\.spec/ },
+    // The built site as Cloudflare Pages serves it, with its real security headers.
+    {
+      name: "production",
+      testMatch: /csp\.spec/,
+      use: { ...devices["Desktop Chrome"], baseURL: "http://localhost:3100" },
+    },
   ],
   webServer: [
     {
@@ -35,6 +41,12 @@ export default defineConfig({
       },
       reuseExistingServer: !CI,
       timeout: 60_000,
+    },
+    {
+      command: "pnpm build && node e2e/static-server.mjs",
+      url: "http://localhost:3100",
+      reuseExistingServer: !CI,
+      timeout: 300_000,
     },
     {
       command: "pnpm dev",

@@ -1,6 +1,13 @@
 # Cloudflare Pages response headers. The API origin is a placeholder until the domain is chosen.
 /*
-  Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self' https://api.craftik.app; img-src 'self' blob: data:; media-src 'self' blob:; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self' https://api.craftik.app; img-src 'self' blob: data: https://api.craftik.app; media-src 'self' blob:; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
   Permissions-Policy: camera=(self), microphone=(), geolocation=()
+
+# The camera's sheet-detection worker (Turbopack names every worker entry like this): OpenCV.js
+# builds its bindings with new Function, so this worker alone may eval. A worker takes its
+# policy from its own script, not from the page; nothing else on the site can eval.
+/_next/static/chunks/turbopack-worker-*
+  ! Content-Security-Policy
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval'; connect-src 'self'
