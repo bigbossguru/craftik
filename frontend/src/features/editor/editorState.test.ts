@@ -66,3 +66,30 @@ describe("editor state", () => {
     expect(toRequest(undo(s))[0]).toMatchObject({ rect: [10, 10, 60, 40] });
   });
 });
+
+describe("several changes in one line", () => {
+  it("become one operation per changed place, text between them untouched", () => {
+    const line = span("с 01.12.2026 по 28.02.2027.");
+    const ops = toRequest(editText(empty, line, "с 02.12.2026 по 31.03.2027."));
+    expect(ops).toEqual([
+      { op: "replace_text", page: 0, x: 90 + 2 * 6, y: 700, old: "01.12.2026", text: "02.12.2026" },
+      { op: "replace_text", page: 0, x: 90 + 16 * 6, y: 700, old: "28.02.2027", text: "31.03.2027" },
+    ]);
+  });
+
+  it("widens an insertion before the first word to that word", () => {
+    expect(toRequest(editText(empty, span("abc"), "Xabc"))).toEqual([
+      { op: "replace_text", page: 0, x: 90, y: 700, old: "abc", text: "Xabc" },
+    ]);
+  });
+});
+
+describe("request", () => {
+  it("leaves out added texts left empty", () => {
+    const s = addObject(empty, {
+      kind: "add_text", page: 0, x: 10, y: 10, text: "  ", size: 12, color: "#000000",
+      font: "sans", bold: false, italic: false,
+    });
+    expect(toRequest(s)).toEqual([]);
+  });
+});

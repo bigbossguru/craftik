@@ -55,6 +55,12 @@ export function EditPdfTool({ file, select, carry, onSaved }: Props) {
               <Download aria-hidden /> Скачать
             </a>
           </p>
+          {saved.tooLong > 0 && (
+            <p className="text-seal text-sm">
+              В {saved.tooLong} {saved.tooLong === 1 ? "месте" : "местах"} новый текст длиннее старого и
+              может налезать на соседний: проверьте результат.
+            </p>
+          )}
           {saved.substituted > 0 && (
             <p className="text-muted-foreground text-sm">
               В {saved.substituted} {saved.substituted === 1 ? "месте" : "местах"} нужных букв не

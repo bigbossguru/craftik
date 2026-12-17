@@ -35,8 +35,14 @@ export function PageView({ pdf, index, page, scale, children }: Props) {
   }, []);
 
   useEffect(() => {
-    if (!visible || !canvas.current) return;
+    if (!canvas.current) return;
     const target = canvas.current;
+    if (!visible) {
+      // Off-screen pages give their pixels back: phones run out of canvas memory otherwise.
+      target.width = 0;
+      target.height = 0;
+      return;
+    }
     let task: { cancel: () => void; promise: Promise<void> } | null = null;
     let cancelled = false;
     pdf.getPage(index + 1).then((p) => {

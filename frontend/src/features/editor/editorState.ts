@@ -1,3 +1,5 @@
+import type { components } from "@/shared/api/schema";
+
 /** Editor edits kept in the browser until "Сохранить": a list of operations with undo / redo.
  * Coordinates are PDF user space, as in the document structure from the server. */
 
@@ -135,21 +137,86 @@ export function changedRange(oldText: string, newText: string) {
   return { start, end, text: newText.slice(start, newText.length - after) };
 }
 
-export function toRequest(state: EditorState) {
-  return state.edits.map((e) => {
+type Token = { text: string; start: number };
+
+function tokenize(text: string): Token[] {
+  const tokens: Token[] = [];
+  let i = 0;
+  while (i < text.length) {
+    let j = i + 1;
+    if (inToken(text, i)) while (j < text.length && inToken(text, j)) j++;
+    tokens.push({ text: text.slice(i, j), start: i });
+    i = j;
+  }
+  return tokens;
+}
+
+/** Every changed place of a line, as whole tokens: one replacement each, so the text
+ * between two edits (in Word, a whole line is one span) is never redrawn. */
+export function changedRanges(oldText: string, newText: string) {
+  const a = tokenize(oldText);
+  const b = tokenize(newText);
+  const n = a.length;
+  const m = b.length;
+  // Longest common subsequence of tokens, filled from the end.
+  const lcs = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));
+  for (let i = n - 1; i >= 0; i--)
+    for (let j = m - 1; j >= 0; j--)
+      lcs[i][j] = a[i].text === b[j].text ? lcs[i + 1][j + 1] + 1 : Math.max(lcs[i + 1][j], lcs[i][j + 1]);
+
+  const groups: { from: number; to: number; text: string }[] = [];
+  let open: { from: number; to: number; text: string } | null = null;
+  let i = 0;
+  let j = 0;
+  while (i < n || j < m) {
+    if (i < n && j < m && a[i].text === b[j].text && lcs[i][j] === lcs[i + 1][j + 1] + 1) {
+      if (open) groups.push(open);
+      open = null;
+      i++;
+      j++;
+    } else if (j < m && (i === n || lcs[i][j + 1] >= lcs[i + 1][j])) {
+      open ??= { from: i, to: i, text: "" };
+      open.text += b[j].text;
+      j++;
+    } else {
+      open ??= { from: i, to: i, text: "" };
+      open.to = i + 1;
+      i++;
+    }
+  }
+  if (open) groups.push(open);
+
+  return groups.map((g) => {
+    let { from, to, text } = g;
+    if (from === to) {
+      // An insertion replaces a neighbouring token, which it keeps.
+      if (from > 0) text = a[--from].text + text;
+      else text += a[to++].text;
+    }
+    const start = a[from].start;
+    const end = a[to - 1].start + a[to - 1].text.length;
+    return { start, end, text };
+  });
+}
+
+/** One editor operation as the API takes it (POST /pdf/{id}/edit). */
+export type RequestOp = components["schemas"]["EditIn"]["ops"][number];
+
+export function toRequest(state: EditorState): RequestOp[] {
+  return state.edits.flatMap((e): RequestOp | RequestOp[] => {
     switch (e.kind) {
-      case "text": {
-        const { start, end, text } = changedRange(e.span.text, e.newText);
-        return {
+      case "text":
+        return changedRanges(e.span.text, e.newText).map(({ start, end, text }) => ({
           op: "replace_text" as const,
           page: e.span.page,
           x: e.span.char_x[start],
           y: e.span.y,
           old: e.span.text.slice(start, end),
           text,
-        };
-      }
+        }));
       case "add_text":
+        // An added text left empty is dropped, not sent (the server rejects empty text).
+        if (!e.text.trim()) return [];
         return {
           op: "add_text" as const,
           page: e.page,

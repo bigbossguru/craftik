@@ -41,14 +41,28 @@ import {
 import { fromScreen, rectFromScreen, rectToScreen, toScreen, type ScreenBox, type Transform } from "./geometry";
 import { ObjectFrame } from "./ObjectFrame";
 import { PageView } from "./PageView";
-import { ObjectPanel, SpanEditor } from "./Panels";
+import { ObjectPanel, Sheet, SpanEditor } from "./Panels";
 import { SignaturePad } from "./SignaturePad";
-import { cssFamily, useIsPhone } from "./support";
+import { cssFamily, opMessage, useIsPhone } from "./support";
 import type { Structure, TextSpan } from "./useDocument";
 
 type Mode = "edit" | "add_text" | "patch";
-type Active = { kind: "span"; page: number; span: TextSpan } | { kind: "edit"; id: string } | null;
-export type SaveOutcome = { file: FileOut; carried: Edit[]; substituted: number; failed: number };
+type Active =
+  | { kind: "span"; page: number; span: TextSpan }
+  | { kind: "edit"; id: string }
+  | { kind: "image"; page: number; xref: number; rect: Box }
+  | null;
+export type SaveOutcome = {
+  file: FileOut;
+  carried: Edit[];
+  substituted: number;
+  tooLong: number;
+  failed: number;
+};
+
+const MAX_OPS = 500;
+/** Images covering most of a page are scans or backgrounds: not offered for deletion. */
+const BACKGROUND_SHARE = 0.5;
 
 const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3];
 
@@ -125,15 +139,20 @@ export function EditorShell({ file, pdf, structure, initial, onSaved }: Props) {
       await ensureSession();
       const uploaded = await uploadFile(new File([blob], name, { type: blob.type }), () => {});
       const page = structure.pages[lastPage];
-      const w = Math.min(signature ? 160 : 180, page.width * 0.5);
+      const sideways = page.rotation % 180 !== 0;
+      const shownWidth = sideways ? page.height : page.width;
+      const w = Math.min(signature ? 160 : 180, shownWidth * 0.5);
       const h = (w * height) / width;
-      const x0 = (page.width - w) / 2;
-      const y0 = page.height / 2 - h / 2;
+      // Centre of the visible area; on a sideways page the box is turned in PDF space.
+      const [bx0, by0, bx1, by1] = page.box as Box;
+      const [cx, cy] = [(bx0 + bx1) / 2, (by0 + by1) / 2];
+      const [hw, hh] = sideways ? [h / 2, w / 2] : [w / 2, h / 2];
+      const [x0, y0] = [cx - hw, cy - hh];
       change((s) =>
         addObject(s, {
           kind: "add_image",
           page: lastPage,
-          rect: [x0, y0, x0 + w, y0 + h],
+          rect: [x0, y0, x0 + 2 * hw, y0 + 2 * hh],
           fileId: uploaded.id,
           preview: URL.createObjectURL(blob),
         }),
@@ -157,24 +176,34 @@ export function EditorShell({ file, pdf, structure, initial, onSaved }: Props) {
 
   const save = async () => {
     setError(null);
+    const ops = toRequest(state);
+    if (ops.length > MAX_OPS) {
+      setError(`За один раз можно сохранить не больше ${MAX_OPS} правок. Сохраните часть и продолжите.`);
+      return;
+    }
+    if (!ops.length) {
+      setError("Нечего сохранять: добавленный текст пуст.");
+      return;
+    }
     setSaving(0);
     try {
       const job = await followJob(
         () =>
           api.POST("/api/v1/pdf/{file_id}/edit", {
             params: { path: { file_id: file.id } },
-            body: { ops: toRequest(state) as never },
+            body: { ops },
           }),
         setSaving,
       );
       const failed = JSON.parse(job.result?.failed ?? "[]") as { index: number; error: string }[];
-      const carried = failed.map((f) => ({ ...state.edits[f.index], error: f.error }) as Edit);
+      // Request operations map back to edits (a text edit can give several operations).
+      const owners = state.edits.flatMap((e) => toRequest({ ...state, edits: [e] }).map(() => e));
+      const byEdit = new Map<string, string>();
+      for (const f of failed) byEdit.set(owners[f.index].id, f.error);
+      const carried = state.edits.flatMap((e) => (byEdit.has(e.id) ? [{ ...e, error: byEdit.get(e.id) } as Edit] : []));
       if (!job.result_file_id) {
         if (!job.result) throw new UploadError(job.error_code ?? "internal_error");
-        setState(withEdits(state.edits.map((e, i) => {
-          const f = failed.find((x) => x.index === i);
-          return f ? ({ ...e, error: f.error } as Edit) : e;
-        })));
+        setState(withEdits(state.edits.map((e) => (byEdit.has(e.id) ? ({ ...e, error: byEdit.get(e.id) } as Edit) : e))));
         setError("Ни одну правку не удалось применить. Правки с ошибкой отмечены красным.");
         return;
       }
@@ -186,7 +215,8 @@ export function EditorShell({ file, pdf, structure, initial, onSaved }: Props) {
         file: meta.data,
         carried,
         substituted: Number(job.result?.font_substituted ?? 0),
-        failed: failed.length,
+        tooLong: Number(job.result?.too_long ?? 0),
+        failed: byEdit.size,
       });
     } catch (e) {
       setError(messageFor(e instanceof UploadError ? e.code : ""));
@@ -275,12 +305,30 @@ export function EditorShell({ file, pdf, structure, initial, onSaved }: Props) {
     }
   };
 
+  /** From the keyboard there is no point to click: the object goes to the page centre. */
+  const placeAtCentre = (m: Mode) => {
+    const page = structure.pages[lastPage];
+    const [bx0, by0, bx1, by1] = page.box as Box;
+    const [cx, cy] = [(bx0 + bx1) / 2, (by0 + by1) / 2];
+    change((s) =>
+      addObject(
+        s,
+        m === "add_text"
+          ? { kind: "add_text", page: lastPage, x: cx - 30, y: cy, text: "Текст", size: 12, color: "#000000", font: "sans", bold: false, italic: false }
+          : { kind: "patch", page: lastPage, rect: [cx - 50, cy - 8, cx + 50, cy + 8], text: "" },
+      ),
+    );
+    setMode("edit");
+    setActive({ kind: "edit", id: "__last__" });
+  };
+
   const tool = (m: Mode, icon: React.ReactNode, label: string) => (
     <Button
       variant={mode === m ? "secondary" : "ghost"}
       size="lg"
       aria-pressed={mode === m}
-      onClick={() => {
+      onClick={(e) => {
+        if (e.detail === 0 && m !== "edit") return placeAtCentre(m);
         setMode(m);
         setActive(null);
       }}
@@ -346,7 +394,7 @@ export function EditorShell({ file, pdf, structure, initial, onSaved }: Props) {
         ? "Выделите область, которую нужно закрыть, и напишите поверх новый текст."
         : "Нажмите на текст, чтобы исправить его. Картинку можно выбрать и удалить.";
 
-  const panelOpen = !!(resolvedActive && (resolvedActive.kind === "span" || selectedEdit));
+  const panelOpen = !!(resolvedActive && (resolvedActive.kind !== "edit" || selectedEdit));
 
   return (
     <section className={cn("flex flex-col gap-3", phone && "pb-24")}>
@@ -362,10 +410,70 @@ export function EditorShell({ file, pdf, structure, initial, onSaved }: Props) {
         </p>
       )}
       {failedCount > 0 && (
-        <p className="text-seal text-sm" role="status">
-          {failedCount === 1 ? "Одна правка не применилась" : `Правок не применилось: ${failedCount}`}.
-          Они отмечены красным: нажмите на правку, чтобы сделать её заплаткой.
-        </p>
+        <section aria-label="Правки, которые не применились" className="border-seal/40 space-y-2 rounded-xl border p-3">
+          <p className="text-seal text-sm font-medium">
+            {failedCount === 1 ? "Одна правка не применилась" : `Правок не применилось: ${failedCount}`}. Они
+            отмечены на странице красным.
+          </p>
+          <ul className="space-y-2">
+            {state.edits
+              .filter((e) => e.error)
+              .map((e) => (
+                <li key={e.id} className="flex flex-wrap items-center gap-2 text-sm">
+                  <span className="min-w-0 flex-1">
+                    {e.kind === "text"
+                      ? `«${e.span.text.trim()}» → «${e.newText.trim()}»`
+                      : e.kind === "add_text"
+                        ? `Текст «${e.text}»`
+                        : e.kind === "add_image"
+                          ? "Картинка"
+                          : e.kind === "patch"
+                            ? "Заплатка"
+                            : "Удаление картинки"}
+                    : {opMessage(e.error!)}
+                  </span>
+                  {e.kind === "text" && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        change((s) => addObject(removeEdit(s, e.id), textEditToPatch(e)));
+                        setActive({ kind: "edit", id: "__last__" });
+                      }}
+                    >
+                      Сделать заплаткой
+                    </Button>
+                  )}
+                  <Button size="sm" variant="ghost" onClick={() => change((s) => removeEdit(s, e.id))}>
+                    Убрать
+                  </Button>
+                </li>
+              ))}
+          </ul>
+        </section>
+      )}
+
+      {resolvedActive?.kind === "image" && (
+        <Sheet phone={phone} label="Картинка документа">
+          <p className="text-sm">Картинка документа.</p>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant="outline"
+              size="lg"
+              className="text-seal"
+              onClick={() => {
+                const { page, xref, rect } = resolvedActive;
+                change((s) => addObject(s, { kind: "delete_image", page, xref, rect }));
+                setActive(null);
+              }}
+            >
+              Удалить картинку
+            </Button>
+            <Button variant="ghost" size="lg" onClick={() => setActive(null)}>
+              Отмена
+            </Button>
+          </div>
+        </Sheet>
       )}
 
       {selectedEdit && selectedEdit.kind !== "text" && (
@@ -393,6 +501,33 @@ export function EditorShell({ file, pdf, structure, initial, onSaved }: Props) {
                   else if (mode === "edit") setActive(null);
                 }}
               >
+                {/* images of the document: under the text, so a tap on a line edits the line */}
+                {page.images.map((image) => {
+                  const box = rectToScreen(t, image.rect as Box);
+                  if (deletedImages.has(`${index}:${image.xref}`)) {
+                    return <div key={`d${image.xref}`} className="bg-paper absolute" style={box} />;
+                  }
+                  const [ix0, iy0, ix1, iy1] = image.rect as Box;
+                  const background = (ix1 - ix0) * (iy1 - iy0) > BACKGROUND_SHARE * page.width * page.height;
+                  if (mode !== "edit" || background) return null;
+                  const chosen = resolvedActive?.kind === "image" && resolvedActive.xref === image.xref && resolvedActive.page === index;
+                  return (
+                    <button
+                      key={`i${image.xref}`}
+                      type="button"
+                      aria-label="Картинка документа"
+                      aria-pressed={chosen}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setLastPage(index);
+                        setActive({ kind: "image", page: index, xref: image.xref, rect: image.rect as Box });
+                      }}
+                      className={cn("absolute outline-none", chosen ? "ring-stamp ring-2" : "hover:ring-stamp/50 hover:ring-1")}
+                      style={box}
+                    />
+                  );
+                })}
+
                 {/* text spans */}
                 {mode === "edit" &&
                   page.spans.map((span, i) => {
@@ -420,27 +555,6 @@ export function EditorShell({ file, pdf, structure, initial, onSaved }: Props) {
                     );
                   })}
 
-                {/* images of the document */}
-                {page.images.map((image) => {
-                  const box = rectToScreen(t, image.rect as Box);
-                  if (deletedImages.has(`${index}:${image.xref}`)) {
-                    return <div key={`d${image.xref}`} className="bg-paper absolute" style={box} />;
-                  }
-                  return mode === "edit" ? (
-                    <button
-                      key={`i${image.xref}`}
-                      type="button"
-                      aria-label="Картинка документа: удалить"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        change((s) => addObject(s, { kind: "delete_image", page: index, xref: image.xref, rect: image.rect as Box }));
-                      }}
-                      className="hover:ring-seal/60 hover:bg-seal/5 absolute outline-none hover:ring-2"
-                      style={box}
-                    />
-                  ) : null;
-                })}
-
                 {/* edited text, previewed until saved */}
                 {(byPage.get(index) ?? []).map((e) => {
                   if (e.kind !== "text") return null;
@@ -453,11 +567,6 @@ export function EditorShell({ file, pdf, structure, initial, onSaved }: Props) {
                       aria-label={`Исправленный текст: ${e.newText.trim() || "удалён"}`}
                       onClick={(ev) => {
                         ev.stopPropagation();
-                        if (e.error) {
-                          change((s) => addObject(removeEdit(s, e.id), textEditToPatch(e)));
-                          setActive({ kind: "edit", id: "__last__" });
-                          return;
-                        }
                         setActive({ kind: "span", page: index, span: page.spans.find((s) => spanKey(spanRef(index, s)) === e.key)! });
                       }}
                       className={cn("absolute outline-none", e.error ? "ring-seal ring-2" : "ring-stamp/40 ring-1")}

@@ -437,6 +437,13 @@ export interface components {
         };
         /** PageStructure */
         PageStructure: {
+            /** Box */
+            box: [
+                number,
+                number,
+                number,
+                number
+            ];
             /** Height */
             height: number;
             /** Images */

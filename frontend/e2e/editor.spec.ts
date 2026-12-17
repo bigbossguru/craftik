@@ -67,3 +67,18 @@ test("patch a date on a scan", async ({ page, isMobile, browserName }) => {
 
   expect(await readText(page.request, await savedHref(page))).toContain("17.12.2026");
 });
+
+test("a tap on text over a background image edits the text; images are only selected", async ({ page }) => {
+  await open(page, path.join(__dirname, "fixtures", "letterhead.pdf"));
+  // The line sits on a full-page background image: the tap must open the line, not delete the image.
+  await page.getByRole("button", { name: /^Текст: г\. Москва/ }).click();
+  await expect(page.getByLabel("Текст строки")).toBeVisible();
+  await page.getByRole("button", { name: "Отмена" }).click();
+
+  const logo = page.getByRole("button", { name: "Картинка документа" });
+  await expect(logo).toHaveCount(1); // the background is not offered for deletion
+  await logo.click();
+  await expect(logo).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: "Удалить картинку" }).click();
+  await expect(page.getByRole("button", { name: "Картинка документа" })).toHaveCount(0);
+});

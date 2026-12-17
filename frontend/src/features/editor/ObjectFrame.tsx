@@ -69,6 +69,11 @@ export function ObjectFrame({
       ArrowUp: [0, -step],
       ArrowDown: [0, step],
     };
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      onSelect();
+      return;
+    }
     const d = shift[e.key];
     if (!d) return;
     e.preventDefault();
