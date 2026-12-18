@@ -2,7 +2,7 @@ name: craftik
 
 x-backend: &backend
   build: ../backend
-  image: craftik-backend
+  image: craftik-backend:latest
   pull_policy: build
   restart: unless-stopped
   environment:
@@ -33,7 +33,7 @@ services:
       context: ../frontend
       args:
         NEXT_PUBLIC_SITE_URL: ${CRAFTIK_SITE_URL:-https://craftik.app}
-    image: craftik-web
+    image: craftik-web:latest
     pull_policy: build
     restart: unless-stopped
     depends_on: [api]
