@@ -15,8 +15,8 @@ from .test_editor import WORD, _at, _text
 def _font_names(pdf: bytes) -> set[str]:
     doc = pymupdf.open("pdf", pdf)
     names: set[str] = set()
-    for page in doc:
-        for span in page_spans(page):
+    for i in range(doc.page_count):
+        for span in page_spans(doc[i]):
             if span.editable:
                 names.add(span.font)
     return names
