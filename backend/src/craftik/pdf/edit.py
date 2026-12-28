@@ -27,6 +27,8 @@ MAX_COMPRESSION = 0.05
 class EditResult:
     ok: bool
     font_substituted: bool = False
+    font_family: str | None = None
+    """Open font family used when substituted, e.g. LiberationSerif."""
     compressed: float = 0.0
     warning: str | None = None
     error: str | None = None
@@ -133,11 +135,13 @@ def replace_text(
         return pdf, EditResult(ok=False, error="duplicate_text", method=method)
 
     compressed, warning, substituted = 0.0, None, False
+    font_family: str | None = None
     if new_text:  # empty new text: the range is only deleted
         font = resolve_font(doc, page, span, new_text, fonts_dir)
         if not can_draw(font.buffer, new_text):
             return pdf, EditResult(ok=False, error="unsupported_chars")
         substituted = font.substituted
+        font_family = font.family if substituted else None
         alias = _alias(font.name)
         page.insert_font(fontname=alias, fontbuffer=font.buffer)
         width = pymupdf.Font(fontbuffer=font.buffer).text_length(new_text, fontsize=span.size)
@@ -176,6 +180,7 @@ def replace_text(
     return out, EditResult(
         ok=True,
         font_substituted=substituted,
+        font_family=font_family,
         compressed=compressed,
         warning=warning,
         method=method,
@@ -249,4 +254,4 @@ def patch_area(
     found = pymupdf.open("pdf", out)[page_no].get_text(clip=_grow(area, 1))
     if new_text not in " ".join(found.split()):
         return pdf, EditResult(ok=False, error="verification_failed")
-    return out, EditResult(ok=True, font_substituted=True)
+    return out, EditResult(ok=True, font_substituted=True, font_family="LiberationSans")

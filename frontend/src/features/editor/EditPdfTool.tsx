@@ -61,7 +61,13 @@ export function EditPdfTool({ file, select, carry, onSaved }: Props) {
               может налезать на соседний: проверьте результат.
             </p>
           )}
-          {saved.substituted > 0 && (
+          {saved.fontsNormalized && (
+            <p className="text-muted-foreground text-sm">
+              Во встроенном шрифте не хватало букв для правки: весь текст документа приведён к одному
+              похожему шрифту, чтобы правки не отличались от остального текста.
+            </p>
+          )}
+          {!saved.fontsNormalized && saved.substituted > 0 && (
             <p className="text-muted-foreground text-sm">
               В {saved.substituted} {saved.substituted === 1 ? "месте" : "местах"} нужных букв не
               было в шрифте документа: использован похожий шрифт.

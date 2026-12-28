@@ -56,6 +56,7 @@ export type SaveOutcome = {
   file: FileOut;
   carried: Edit[];
   substituted: number;
+  fontsNormalized: boolean;
   tooLong: number;
   failed: number;
 };
@@ -215,6 +216,7 @@ export function EditorShell({ file, pdf, structure, initial, onSaved }: Props) {
         file: meta.data,
         carried,
         substituted: Number(job.result?.font_substituted ?? 0),
+        fontsNormalized: (job.result?.fonts_normalized ?? "0") === "1",
         tooLong: Number(job.result?.too_long ?? 0),
         failed: byEdit.size,
       });

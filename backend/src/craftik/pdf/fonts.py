@@ -29,6 +29,15 @@ class ResolvedFont:
     buffer: bytes
     substituted: bool
 
+    @property
+    def family(self) -> str:
+        """'LiberationSerif-Bold' → 'LiberationSerif'; embedded aliases stay as-is."""
+        for style in ("BoldItalic", "Bold", "Italic", "Regular"):
+            suffix = f"-{style}"
+            if self.name.endswith(suffix):
+                return self.name[: -len(suffix)]
+        return self.name
+
 
 def _base_name(name: str) -> str:
     """'BCDGEE+TimesNewRomanPSMT' -> 'TimesNewRomanPSMT' (drop the subset prefix)."""
