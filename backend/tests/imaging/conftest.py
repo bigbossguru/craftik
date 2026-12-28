@@ -49,3 +49,28 @@ def make_photo(width: int = 1600, height: int = 1200) -> Photo:
 @pytest.fixture
 def photo() -> Photo:
     return make_photo()
+
+
+def make_card_photo(width: int = 1600, height: int = 1200) -> Photo:
+    """A blue ID card (rounded corners, small print) that takes about 8 % of the photo."""
+    w, h = 856, 540
+    card = np.full((h, w, 3), (205, 175, 140), np.uint8)
+    cv2.rectangle(card, (50, 130), (270, 420), (120, 140, 170), -1)
+    for row in range(6):
+        cv2.putText(card, f"SPECIMEN {row} 0123456", (310, 160 + 55 * row), 0, 1.1, (60, 45, 40), 2)
+    shape = np.zeros((h, w), np.float32)
+    r = 32
+    cv2.rectangle(shape, (r, 0), (w - r, h), 1, -1)
+    cv2.rectangle(shape, (0, r), (w, h - r), 1, -1)
+    for center in ((r, r), (w - r, r), (r, h - r), (w - r, h - r)):
+        cv2.circle(shape, center, r, 1, -1)
+    corners_px = np.array([[560, 420], [1055, 435], [1050, 750], [550, 735]], dtype=np.float32)
+    matrix = cv2.getPerspectiveTransform(
+        np.array([[0, 0], [w, 0], [w, h], [0, h]], dtype=np.float32), corners_px
+    )
+    mask = cv2.warpPerspective(shape, matrix, (width, height))[:, :, None]
+    warped = cv2.warpPerspective(card, matrix, (width, height)).astype(np.float32)
+    photo = np.full((height, width, 3), (52, 44, 38), np.float32) * (1 - mask) + warped * mask
+    photo += np.random.default_rng(7).normal(0, 3, photo.shape)
+    corners = [(float(x) / width, float(y) / height) for x, y in corners_px]
+    return Photo(image=np.clip(photo, 0, 255).astype(np.uint8), corners=corners)

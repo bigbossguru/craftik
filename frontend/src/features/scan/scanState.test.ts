@@ -1,6 +1,19 @@
 import { describe, expect, it } from "vitest";
 import { fitInside } from "./prepare";
-import { addPage, emptyScan, movePage, removePage, rotatePage, toBuildRequest, updatePage } from "./scanState";
+import {
+  addPage,
+  buildLabel,
+  emptyScan,
+  movePage,
+  removePage,
+  rotatePage,
+  searchAgain,
+  setSettings,
+  sheetPlace,
+  toBuildRequest,
+  turnPage,
+  updatePage,
+} from "./scanState";
 
 const page = (id: string) => ({ id, name: `${id}.jpg`, fileId: `f-${id}`, status: "ready" as const });
 
@@ -28,7 +41,35 @@ describe("photo-to-PDF state", () => {
       mode: "color",
       strength: 0.6,
       a4: { orientation: "auto", fit: "fit", margins: "narrow", dpi: 300, size: "normal" },
+      document_type: "document",
     });
+  });
+
+  it("puts cards two to a sheet, skipping photos that failed", () => {
+    let s = [page("a"), { ...page("x"), status: "failed" as const }, page("b"), page("c")].reduce(addPage, emptyScan);
+    s = setSettings(s, { documentType: "id_card" });
+    expect(["a", "x", "b", "c"].map((id) => sheetPlace(s, id))).toEqual([
+      "Лист 1 · Сторона 1",
+      null,
+      "Лист 1 · Сторона 2",
+      "Лист 2 · Сторона 1",
+    ]);
+    expect(buildLabel(s)).toBe("Создать PDF (2 листа A4)");
+    expect(toBuildRequest(s).document_type).toBe("id_card");
+  });
+
+  it("looks for the sheet again when a new document type could change the answer", () => {
+    const found: [number, number][] = [[0.1, 0.1], [0.3, 0.1], [0.3, 0.2], [0.1, 0.2]];
+    expect(searchAgain("document", "id_card", null)).toBe(true); // a small card may be there
+    expect(searchAgain("document", "id_card", found)).toBe(false);
+    expect(searchAgain("id_card", "document", found)).toBe(true); // too small for a sheet
+    expect(searchAgain("document", "passport", null)).toBe(false);
+  });
+
+  it("turns a card upside down in one step: it always lies on its long side", () => {
+    const s = setSettings(addPage(emptyScan, page("a")), { documentType: "passport" });
+    expect(turnPage(s, "a").pages[0].rotate).toBe(180);
+    expect(turnPage(setSettings(s, { documentType: "document" }), "a").pages[0].rotate).toBe(90);
   });
 });
 

@@ -48,6 +48,26 @@ test("two photos become a PDF of two A4 pages", async ({ page }) => {
   for (const [w, h] of sizes) expect([w, h].sort()).toEqual([595, 842]);
 });
 
+for (const [type, place] of [["ID-карта", "Сторона"], ["Паспорт", "Разворот"]]) {
+  test(`${type}: two photos share one A4 sheet`, async ({ page }, info) => {
+    await page.goto("/photo-to-pdf");
+    await page.getByRole("button", { name: type }).click();
+    await page.getByLabel("Выбрать файлы").setInputFiles([PHOTO, FLAT]);
+    const sheets = page.getByTestId("scan-page");
+    await expect(sheets.locator("img")).toHaveCount(2, { timeout: 30_000 });
+    await expect(sheets.nth(1)).toContainText(`Лист 1 · ${place} 2`);
+    await expect(page.getByText("Ориентация")).toHaveCount(0);
+    await page.screenshot({ path: info.outputPath("screen.png"), fullPage: true });
+
+    await page.getByRole("button", { name: "Создать PDF (1 лист A4)" }).click();
+    const result = page.getByTestId("result-card");
+    await expect(result).toContainText("Документ.pdf", { timeout: 30_000 });
+    const href = await result.getByRole("link", { name: "Скачать" }).getAttribute("href");
+    const sizes = await readSizes(page.request, href!);
+    expect(sizes.map((s) => s.map(Math.round))).toEqual([[595, 842]]);
+  });
+}
+
 test("the camera finds the sheet and takes the picture by itself", async ({ page, browserName }) => {
   await page.goto("/photo-to-pdf");
   await page.getByRole("button", { name: "Снять камерой" }).click();

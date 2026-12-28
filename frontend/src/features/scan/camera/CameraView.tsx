@@ -6,9 +6,9 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 
 import type { AddPhotos } from "../PhotoToPdf";
-import type { Corners } from "../scanState";
+import type { Corners, DocumentType } from "../scanState";
 import { createAutoShoot } from "./autoshoot";
-import type { DetectReply } from "./detect.worker";
+import type { DetectReply, DetectRequest } from "./detect.worker";
 
 const ACCEPT = "image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif";
 const DETECT_WIDTH = 480;
@@ -18,7 +18,7 @@ type Shot = { file: File; url: string; corners: Corners | null };
 type Status = "starting" | "live" | "unavailable";
 
 /** The «Снять камерой» button and the full-screen camera it opens. */
-export function CameraCapture({ onPhotos }: { onPhotos: AddPhotos }) {
+export function CameraCapture({ onPhotos, documentType }: { onPhotos: AddPhotos; documentType: DocumentType }) {
   const [open, setOpen] = useState(false);
   return (
     <>
@@ -27,6 +27,7 @@ export function CameraCapture({ onPhotos }: { onPhotos: AddPhotos }) {
       </Button>
       {open && (
         <CameraView
+          documentType={documentType}
           onDone={(files, found) => {
             setOpen(false);
             if (files.length) onPhotos(files, found);
@@ -38,7 +39,7 @@ export function CameraCapture({ onPhotos }: { onPhotos: AddPhotos }) {
 }
 
 
-function CameraView({ onDone }: { onDone: AddPhotos }) {
+function CameraView({ onDone, documentType }: { onDone: AddPhotos; documentType: DocumentType }) {
   const supported = typeof navigator !== "undefined" && !!navigator.mediaDevices?.getUserMedia;
   const [status, setStatus] = useState<Status>(supported ? "starting" : "unavailable");
   const [corners, setCorners] = useState<Corners | null>(null);
@@ -92,7 +93,7 @@ function CameraView({ onDone }: { onDone: AddPhotos }) {
     let timer: ReturnType<typeof setInterval> | undefined;
     let pending = true; // until OpenCV is loaded in the worker
     let latest: Corners | null = null;
-    const autoShoot = createAutoShoot();
+    const autoShoot = createAutoShoot(documentType);
     const worker = new Worker(new URL("./detect.worker.ts", import.meta.url), { type: "module" });
     const small = document.createElement("canvas");
 
@@ -135,7 +136,7 @@ function CameraView({ onDone }: { onDone: AddPhotos }) {
           ctx.drawImage(v, 0, 0, small.width, small.height);
           const image = ctx.getImageData(0, 0, small.width, small.height);
           pending = true;
-          worker.postMessage({ image }, [image.data.buffer]);
+          worker.postMessage({ image, documentType } satisfies DetectRequest, [image.data.buffer]);
         }, DETECT_EVERY_MS);
       })
       .catch(() => {
@@ -148,7 +149,7 @@ function CameraView({ onDone }: { onDone: AddPhotos }) {
       worker.terminate();
       stream?.getTracks().forEach((t) => t.stop());
     };
-  }, [supported]);
+  }, [supported, documentType]);
 
   // Object URLs of the thumbnails live as long as the camera does.
   useEffect(() => () => shotsRef.current.forEach((s) => URL.revokeObjectURL(s.url)), []);

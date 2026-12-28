@@ -14,13 +14,24 @@ from craftik.imaging.pictures import open_picture
 Corners = list[tuple[float, float]]
 """Sheet corners as fractions of the photo: top-left, top-right, bottom-right, bottom-left."""
 Mode = Literal["color", "gray", "bw", "original"]
+DocumentType = Literal["document", "id_card", "passport"]
+"""A sheet of paper, an ID card (one side per photo) or an open passport (one spread per photo)."""
 
 DETECT_SIZE = 900
 """Long side of the copy the sheet is searched on."""
-MIN_SHEET_SHARE = 0.15
-"""A sheet must cover at least this share of the photo."""
-PAPER_RATIOS = (1.4142, 1.2941)
-"""A4 and US Letter, height / width."""
+MIN_SHARE: dict[DocumentType, float] = {"document": 0.15, "id_card": 0.04, "passport": 0.15}
+"""The document must cover at least this share of the photo; a card on a desk is small."""
+CARD_SIZES_MM: dict[DocumentType, tuple[float, float]] = {
+    "id_card": (85.6, 53.98),
+    "passport": (176.0, 125.0),
+}
+"""Width and height lying flat: an ISO/IEC 7810 ID-1 card, an open ID-3 passport."""
+RATIOS: dict[DocumentType, tuple[float, ...]] = {
+    "document": (1.4142, 1.2941),  # A4 and US Letter
+    "id_card": (85.6 / 53.98,),
+    "passport": (176 / 125,),
+}
+"""Known proportions, long side / short side."""
 SNAP = 0.15
 """Measured proportions this close to a paper size are snapped to it: one photo at an angle
 cannot tell the true proportions without knowing the camera."""
@@ -46,18 +57,36 @@ def _order(points: np.ndarray) -> np.ndarray:
     )
 
 
+def _proportions(ordered: np.ndarray) -> float:
+    """Height / width of a sheet from its corners, before perspective is undone."""
+    tl, tr, br, bl = ordered
+    width = np.linalg.norm(tr - tl) + np.linalg.norm(br - bl)
+    height = np.linalg.norm(bl - tl) + np.linalg.norm(br - tr)
+    return float(height / max(width, 1e-6))
+
+
+def _part_of_card(quad: np.ndarray, share: float) -> bool:
+    """A small shape that is not card-like: the portrait on a card that fills the photo."""
+    if share >= MIN_SHARE["document"]:
+        return False
+    measured = _proportions(_order(quad))
+    true = _true_ratio(measured, "id_card")
+    return abs(measured - true) / true > SNAP
+
+
 def _whole_frame(quad: np.ndarray, w: int, h: int) -> bool:
     """A "sheet" that is the whole photo means no sheet was found."""
     frame = np.array([[0, 0], [w, 0], [w, h], [0, h]], dtype=np.float32)
     return bool(np.all(np.abs(_order(quad) - frame) < 0.01 * max(w, h)))
 
 
-def detect_corners(image: np.ndarray) -> Corners | None:
+def detect_corners(image: np.ndarray, document_type: DocumentType = "document") -> Corners | None:
     h, w = image.shape[:2]
     scale = DETECT_SIZE / max(h, w)
     small = cv2.resize(image, (round(w * scale), round(h * scale)), interpolation=cv2.INTER_AREA)
     gray = cv2.GaussianBlur(cv2.cvtColor(small, cv2.COLOR_BGR2GRAY), (5, 5), 0)
     sh, sw = gray.shape
+    min_area = MIN_SHARE[document_type] * sh * sw
     candidates = []
     # Edges find a sheet on any background; a brightness threshold helps on busy desks.
     edges = cv2.dilate(cv2.Canny(gray, 40, 120), np.ones((3, 3), np.uint8))
@@ -69,7 +98,9 @@ def detect_corners(image: np.ndarray) -> Corners | None:
             approx = cv2.approxPolyDP(hull, 0.02 * cv2.arcLength(hull, True), True)
             area = cv2.contourArea(approx)
             quad = approx.reshape(-1, 2).astype(np.float32)
-            if len(quad) != 4 or area < MIN_SHEET_SHARE * sh * sw or _whole_frame(quad, sw, sh):
+            if len(quad) != 4 or area < min_area or _whole_frame(quad, sw, sh):
+                continue
+            if document_type == "id_card" and _part_of_card(quad, area / (sh * sw)):
                 continue
             candidates.append((area, quad))
     if not candidates:
@@ -78,13 +109,18 @@ def detect_corners(image: np.ndarray) -> Corners | None:
     return [(float(x) / sw, float(y) / sh) for x, y in best]
 
 
-def _paper_ratio(measured: float) -> float:
-    sizes = [v for ratio in PAPER_RATIOS for v in (ratio, 1 / ratio)]
+def _true_ratio(measured: float, document_type: DocumentType) -> float:
+    if document_type != "document":  # the size is known, however steep the angle
+        (ratio,) = RATIOS[document_type]
+        return ratio if measured >= 1 else 1 / ratio
+    sizes = [v for ratio in RATIOS[document_type] for v in (ratio, 1 / ratio)]
     closest = min(sizes, key=lambda v: abs(measured - v) / v)
     return closest if abs(measured - closest) / closest <= SNAP else measured
 
 
-def warp(image: np.ndarray, corners: Corners) -> np.ndarray:
+def warp(
+    image: np.ndarray, corners: Corners, document_type: DocumentType = "document"
+) -> np.ndarray:
     """The sheet cut out and made rectangular."""
     h, w = image.shape[:2]
     # Corners dragged past each other are put back in order (no mirror image); corners that
@@ -96,12 +132,17 @@ def warp(image: np.ndarray, corners: Corners) -> np.ndarray:
     pts = _order(hull)
     tl, tr, br, bl = pts
     width = (np.linalg.norm(tr - tl) + np.linalg.norm(br - bl)) / 2
-    height = (np.linalg.norm(bl - tl) + np.linalg.norm(br - tr)) / 2
-    height = width * _paper_ratio(height / width)
+    height = width * _true_ratio(_proportions(pts), document_type)
     out_w, out_h = round(width), round(height)
     target = np.array([[0, 0], [out_w, 0], [out_w, out_h], [0, out_h]], dtype=np.float32)
     matrix = cv2.getPerspectiveTransform(pts, target)
     return cv2.warpPerspective(image, matrix, (out_w, out_h), flags=cv2.INTER_CUBIC)
+
+
+def lay_flat(image: np.ndarray) -> np.ndarray:
+    """A card or passport shot upright, turned to lie on its long side as on the A4 sheet."""
+    h, w = image.shape[:2]
+    return cv2.rotate(image, cv2.ROTATE_90_COUNTERCLOCKWISE) if h > w else image
 
 
 def _flatten_light(image: np.ndarray) -> np.ndarray:
@@ -145,10 +186,35 @@ def _sauvola(gray: np.ndarray, strength: float) -> np.ndarray:
     return np.where(gray > std, 255, 0).astype(np.uint8)
 
 
-def enhance(image: np.ndarray, mode: Mode, strength: float) -> np.ndarray:
+def _enhance_card(image: np.ndarray, mode: Mode, strength: float) -> np.ndarray:
+    """Clearer print on coloured plastic or patterned paper: the background is part of the
+    document, so it is not whitened, and the portrait keeps its tones."""
+    denoised = cv2.bilateralFilter(image, 5, 20, 5)
+    l_channel, a, b = cv2.split(cv2.cvtColor(denoised, cv2.COLOR_BGR2LAB))
+    # Local contrast at half weight: enough for faded print, no blotches on the face.
+    local = cv2.createCLAHE(clipLimit=1 + 1.5 * strength, tileGridSize=(8, 8)).apply(l_channel)
+    light = cv2.addWeighted(l_channel, 0.5, local, 0.5, 0).astype(np.float32)
+    # Levels are stretched only part of the way to full black and white.
+    dark, bright = (float(v) for v in np.percentile(light, (1, 99)))
+    low = dark * 0.7 * strength
+    high = bright + (255 - bright) * (1 - 0.7 * strength)
+    light = np.clip((light - low) * 255 / max(high - low, 1), 0, 255)
+    color = cv2.cvtColor(cv2.merge((light.astype(np.uint8), a, b)), cv2.COLOR_LAB2BGR)
+    sharp = _sharpen(color, 0.4 + 1.2 * strength)
+    if mode == "color":
+        return sharp
+    gray = cv2.cvtColor(sharp, cv2.COLOR_BGR2GRAY)
+    return _sauvola(gray, strength) if mode == "bw" else gray
+
+
+def enhance(
+    image: np.ndarray, mode: Mode, strength: float, document_type: DocumentType = "document"
+) -> np.ndarray:
     """Readable document: white paper, dark text. strength 0..1 controls contrast and sharpness."""
     if mode == "original":
         return image
+    if document_type != "document":
+        return _enhance_card(image, mode, strength)
     denoised = cv2.medianBlur(image, 3)
     flat = _flatten_light(denoised)
     if mode == "bw":

@@ -8,9 +8,16 @@ import pillow_heif
 import pytest
 from PIL import Image
 
-from craftik.imaging.scan import UnreadableImage, detect_corners, enhance, load_image, warp
+from craftik.imaging.scan import (
+    DocumentType,
+    UnreadableImage,
+    detect_corners,
+    enhance,
+    load_image,
+    warp,
+)
 
-from .conftest import Photo, page_image
+from .conftest import Photo, make_card_photo, page_image
 
 
 def test_detects_sheet_corners(photo: Photo) -> None:
@@ -82,3 +89,45 @@ def test_warp_survives_crossed_and_collapsed_corners(photo: Photo) -> None:
     assert np.array_equal(crossed, ordered)  # not a mirror image
     collapsed = warp(photo.image, [tl, tl, br, bl])  # no area left: the whole photo is used
     assert collapsed.shape == photo.image.shape
+
+
+def test_small_card_is_found_only_as_a_card() -> None:
+    card = make_card_photo()
+    assert detect_corners(card.image) is None  # too small for a sheet of paper
+    found = detect_corners(card.image, "id_card")
+    assert found is not None
+    for (fx, fy), (tx, ty) in zip(found, card.corners, strict=True):
+        assert abs(fx - tx) < 0.02 and abs(fy - ty) < 0.02, (found, card.corners)
+
+
+@pytest.mark.parametrize(("kind", "ratio"), [("id_card", 85.6 / 53.98), ("passport", 176 / 125)])
+def test_warp_gives_true_document_proportions(kind: DocumentType, ratio: float) -> None:
+    card = make_card_photo()
+    flat = warp(card.image, card.corners, kind)
+    assert abs(flat.shape[1] / flat.shape[0] - ratio) < 0.01
+
+
+def test_portrait_on_a_cropped_card_is_not_taken_for_the_card() -> None:
+    card = np.full((1080, 1712, 3), (205, 175, 140), np.uint8)
+    cv2.rectangle(card, (120, 300), (480, 775), (60, 70, 90), -1)  # 9 % of the picture
+    assert detect_corners(card, "id_card") is None
+
+
+def test_card_shot_at_a_steep_angle_keeps_its_true_proportions() -> None:
+    image = np.full((1000, 1000, 3), 200, np.uint8)
+    squeezed = [(0.2, 0.3), (0.8, 0.3), (0.8, 0.8), (0.2, 0.8)]  # 1.2 instead of 1.586
+    flat = warp(image, squeezed, "id_card")
+    assert abs(flat.shape[1] / flat.shape[0] - 85.6 / 53.98) < 0.01
+
+
+@pytest.mark.parametrize("kind", ["id_card", "passport"])
+def test_enhance_sharpens_a_card_and_keeps_its_colour(kind: DocumentType) -> None:
+    card = make_card_photo()
+    flat = warp(card.image, card.corners, kind)
+    better = enhance(flat, "color", 0.6, kind)
+    # The blue background is not bleached to white, as paper would be.
+    before, after = (np.median(i.reshape(-1, 3), axis=0) for i in (flat, better))
+    assert after[0] - after[2] > 0.7 * (before[0] - before[2])
+    # Text stands out more than on the photo.
+    contrast = [float(np.ptp(np.percentile(i, (2, 98)))) for i in (flat, better)]
+    assert contrast[1] > contrast[0]

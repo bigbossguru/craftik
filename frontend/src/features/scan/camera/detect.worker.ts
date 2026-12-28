@@ -3,12 +3,12 @@
 // the largest convex quadrilateral; plus sharpness (variance of the Laplacian) and brightness.
 import type * as CV from "@techstark/opencv-js";
 
-import type { Corners } from "../scanState";
+import type { Corners, DocumentType } from "../scanState";
 import type { Frame } from "./autoshoot";
 
 type Cv = typeof CV;
 
-export type DetectRequest = { image: ImageData };
+export type DetectRequest = { image: ImageData; documentType: DocumentType };
 export type DetectReply = { ready: true } | { failed: true } | { frame: Frame };
 
 const scope = self as unknown as DedicatedWorkerGlobalScope;
@@ -59,7 +59,10 @@ function largestQuad(cv: Cv, edges: CV.Mat, minArea: number): [number, number][]
   return best;
 }
 
-function detect(cv: Cv, image: ImageData): Frame {
+/** Smallest share of the frame a document takes: a card is seen from farther away than a sheet. */
+const MIN_SHARE: Record<DocumentType, number> = { document: 0.1, id_card: 0.04, passport: 0.1 };
+
+function detect(cv: Cv, { image, documentType }: DetectRequest): Frame {
   const rgba = cv.matFromImageData(image);
   const gray = new cv.Mat();
   const lap = new cv.Mat();
@@ -77,7 +80,7 @@ function detect(cv: Cv, image: ImageData): Frame {
     cv.GaussianBlur(gray, gray, new cv.Size(5, 5), 0);
     cv.Canny(gray, edges, 40, 120);
     cv.dilate(edges, edges, kernel);
-    const minArea = 0.1 * image.width * image.height;
+    const minArea = MIN_SHARE[documentType] * image.width * image.height;
     let quad = largestQuad(cv, edges, minArea);
     if (!quad) {
       // A white sheet on a busy desk can lose an edge; the light/dark split often keeps it.
@@ -104,5 +107,5 @@ loadCv().then(
 
 scope.onmessage = (event: MessageEvent<DetectRequest>) => {
   if (!cv) return;
-  scope.postMessage({ frame: detect(cv, event.data.image) } satisfies DetectReply);
+  scope.postMessage({ frame: detect(cv, event.data) } satisfies DetectReply);
 };

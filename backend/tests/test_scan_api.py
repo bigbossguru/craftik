@@ -7,8 +7,9 @@ import cv2
 import dramatiq
 import pillow_heif
 import pymupdf
+import pytest
 from fastapi.testclient import TestClient
-from imaging.conftest import make_photo
+from imaging.conftest import make_card_photo, make_photo
 from PIL import Image
 
 from craftik.jobs import actors
@@ -92,3 +93,31 @@ def test_picture_that_unpacks_too_large_is_refused(
     photo = _upload(client, bomb.getvalue(), "bomb.png", "image/png")
     job = _run(client, worker, "/api/v1/scan/preview", {"file_id": photo, "corners": None})
     assert job["status"] == "failed" and job["error_code"] == "bad_image", job
+
+
+@pytest.mark.parametrize("kind", ["id_card", "passport"])
+def test_build_puts_both_sides_on_one_sheet(
+    client: TestClient, worker: dramatiq.Worker, kind: str
+) -> None:
+    card = make_card_photo()
+    ok, data = cv2.imencode(".jpg", card.image)
+    assert ok
+    side = _upload(client, bytes(data), "a.jpg", "image/jpeg")
+    ok, data = cv2.imencode(".jpg", cv2.rotate(card.image, cv2.ROTATE_90_CLOCKWISE))
+    assert ok
+    upright = _upload(client, bytes(data), "b.jpg", "image/jpeg")  # shot with the phone turned
+    turned = [(1 - y, x) for x, y in card.corners]
+    body = {
+        "pages": [
+            {"file_id": side, "corners": card.corners},
+            {"file_id": upright, "corners": turned},
+        ],
+        "document_type": kind,
+    }
+    job = _run(client, worker, "/api/v1/scan/build", body)
+    assert job["status"] == "done", job
+    doc = pymupdf.open("pdf", client.get(f"/api/v1/files/{job['result_file_id']}").content)
+    assert doc.page_count == 1
+    boxes = [i["bbox"] for i in doc[0].get_image_info()]
+    assert len(boxes) == 2
+    assert all(x1 - x0 > y1 - y0 for x0, y0, x1, y1 in boxes)  # both lie flat
