@@ -176,9 +176,10 @@ def test_each_added_text_keeps_its_own_font() -> None:
     assert "Serif-Bold" in fonts["Serif"] and "Mono" in fonts["Mono"], fonts
 
 
-def test_too_long_text_is_reported() -> None:
+def test_long_edit_at_line_end_warns_too_long() -> None:
+    """Date at end of Word span (only trailing spaces): too_long, not a silent reflow."""
     x, y = _at(WORD, "16.12.2026")
-    _, results = apply_ops(
+    out, results = apply_ops(
         WORD,
         [
             ReplaceText(
@@ -191,7 +192,9 @@ def test_too_long_text_is_reported() -> None:
         ],
         {},
     )
-    assert results[0].ok and results[0].warning == "too_long", results
+    assert results[0].ok, results
+    assert results[0].warning == "too_long"
+    assert "шестнадцатое декабря" in _text(out)
 
 
 def test_non_finite_coordinates_rejected() -> None:

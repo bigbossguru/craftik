@@ -23,15 +23,33 @@ MAX_COMPRESSION = 0.05
 """New text may be squeezed horizontally by at most 5 % to fit the old text's width."""
 
 
+def _join_tail(prefix: str, tail: str, *, extra_space: bool) -> str:
+    """Join the replacement with the rest of the span; keep a clear gap before digits/words.
+
+    When the new word is wider than the old one (`extra_space`), insert an additional
+    space so Cyrillic does not sit flush against the following token.
+    """
+    rest = tail.lstrip(" \t\u00a0")
+    if not rest:
+        return prefix
+    gap = "  " if extra_space else " "
+    base = prefix.rstrip(" \t\u00a0")
+    return base + gap + rest
+
+
 @dataclass(frozen=True)
 class EditResult:
     ok: bool
     font_substituted: bool = False
+    font_family: str | None = None
+    """Open font family used when substituted, e.g. LiberationSerif."""
     compressed: float = 0.0
     warning: str | None = None
     error: str | None = None
     method: str | None = None
     """How the old text was removed: "content" (exact) or "redaction" (fallback)."""
+    tail_shift: float = 0.0
+    """MuPDF X delta applied to glyphs after the edit when the line was reflowed."""
 
 
 def _chars(text: str) -> Counter[str]:
@@ -113,14 +131,60 @@ def replace_text(
     if expected is not None and old != expected:
         return pdf, EditResult(ok=False, error="stale_target")
     before = page.get_text()
-    x0, x1 = span.char_x[start][0], span.char_x[end - 1][1]
+    x0 = span.char_x[start][0]
     top, bottom = span.bbox[1], span.bbox[3]
+
+    # If the new word is only slightly wider, claim following spaces and squeeze ≤5 %.
+    # If it still does not fit (typical Latin→Cyrillic), reflow the rest of the span at
+    # natural width — never squash the edited word into the old Latin slot.
+    expand_end = end
+    insert = new_text
+    reflow_tail = False
+    room = span.char_x[end - 1][1] - x0
+    if not span.text[end:].strip():
+        room = max(room, span.bbox[2] - x0)
+    face: pymupdf.Font | None = None
+    resolved = None
+    if new_text:
+        resolved = resolve_font(doc, page, span, new_text, fonts_dir)
+        if not can_draw(resolved.buffer, new_text):
+            return pdf, EditResult(ok=False, error="unsupported_chars")
+        face = pymupdf.Font(fontbuffer=resolved.buffer)
+        width = face.text_length(new_text, fontsize=span.size)
+        while width > room and expand_end < len(span.text) and span.text[expand_end].isspace():
+            room = span.char_x[expand_end][1] - x0
+            expand_end += 1
+        if expand_end > end and not new_text[-1:].isspace():
+            insert = new_text + " "
+            width = face.text_length(insert, fontsize=span.size)
+        if (
+            width > room
+            and room > 0
+            and (1 - room / width) > MAX_COMPRESSION
+            and span.text[end:].strip()
+        ):
+            # Rewrite from the edit through the end of the span so glyphs stay full-width.
+            # Extra space when the new word is wider — keeps a visible gap before "1031".
+            # Only when this span still has a non-space tail; a following differently styled
+            # run is a separate span and cannot be moved here — that case gets too_long.
+            expand_end = len(span.text)
+            insert = _join_tail(new_text, span.text[end:], extra_space=True)
+            width = face.text_length(insert, fontsize=span.size)
+            room = max(room, span.bbox[2] - x0)
+            reflow_tail = True
+
+    x1 = span.char_x[expand_end - 1][1]
+    removed = span.text[start:expand_end]
+    old_width = x1 - x0
     try:
         # Exact removal in the content stream: the rest of the line keeps its place.
-        removed = remove_glyphs(
-            pdf, page_no, span.char_origin[start:end], tuple(page.transformation_matrix)
+        pdf_removed = remove_glyphs(
+            pdf,
+            page_no,
+            span.char_origin[start:expand_end],
+            tuple(page.transformation_matrix),
         )
-        doc = pymupdf.open("pdf", removed)
+        doc = pymupdf.open("pdf", pdf_removed)
         page = doc[page_no]
         method = "content"
     except Unsupported:
@@ -133,31 +197,31 @@ def replace_text(
         return pdf, EditResult(ok=False, error="duplicate_text", method=method)
 
     compressed, warning, substituted = 0.0, None, False
-    if new_text:  # empty new text: the range is only deleted
-        font = resolve_font(doc, page, span, new_text, fonts_dir)
-        if not can_draw(font.buffer, new_text):
-            return pdf, EditResult(ok=False, error="unsupported_chars")
-        substituted = font.substituted
-        alias = _alias(font.name)
-        page.insert_font(fontname=alias, fontbuffer=font.buffer)
-        width = pymupdf.Font(fontbuffer=font.buffer).text_length(new_text, fontsize=span.size)
-
-        # Trailing spaces of the span are free room; text after the range is not.
-        room = x1 - x0
-        if not span.text[end:].strip():
-            room = max(room, span.bbox[2] - x0)
+    font_family: str | None = None
+    tail_shift = 0.0
+    if insert and resolved is not None and face is not None:
+        substituted = resolved.substituted
+        font_family = resolved.family if substituted else None
+        alias = _alias(resolved.name)
+        page.insert_font(fontname=alias, fontbuffer=resolved.buffer)
+        width = face.text_length(insert, fontsize=span.size)
         origin = pymupdf.Point(x0, span.origin[1])
         morph = None
-        if width > room:
+        if width > room > 0:
             needed = 1 - room / width
             if needed <= MAX_COMPRESSION:
                 compressed = needed
                 morph = (origin, pymupdf.Matrix(1 - needed, 1))
-            else:
+            elif not reflow_tail:
+                # Still overlapping the next glyphs (no tail to rewrite) — tell the UI.
                 warning = "too_long"
+            # After a line reflow the insert is intentionally full-width: no nag warning.
+        if reflow_tail:
+            drawn_width = width * (1 - compressed) if compressed else width
+            tail_shift = drawn_width - old_width
         page.insert_text(
             origin,
-            new_text,
+            insert,
             fontname=alias,
             fontsize=span.size,
             color=_rgb(span.color),
@@ -166,19 +230,24 @@ def replace_text(
 
     out: bytes = doc.tobytes(deflate=True)
     result_page = pymupdf.open("pdf", out)[page_no]
-    if _chars(result_page.get_text()) != _chars(before) - _chars(old) + _chars(new_text):
+    if _chars(result_page.get_text()) != _chars(before) - _chars(removed) + _chars(insert):
         return pdf, EditResult(ok=False, error="verification_failed")
-    following = next((i for i in range(end, len(span.text)) if not span.text[i].isspace()), None)
-    if following is not None and not _still_at(
-        result_page, span.text[following], span.char_origin[following]
-    ):
-        return pdf, EditResult(ok=False, error="text_shifted")
+    if not reflow_tail:
+        following = next(
+            (i for i in range(expand_end, len(span.text)) if not span.text[i].isspace()), None
+        )
+        if following is not None and not _still_at(
+            result_page, span.text[following], span.char_origin[following]
+        ):
+            return pdf, EditResult(ok=False, error="text_shifted")
     return out, EditResult(
         ok=True,
         font_substituted=substituted,
+        font_family=font_family,
         compressed=compressed,
         warning=warning,
         method=method,
+        tail_shift=tail_shift,
     )
 
 
@@ -249,4 +318,4 @@ def patch_area(
     found = pymupdf.open("pdf", out)[page_no].get_text(clip=_grow(area, 1))
     if new_text not in " ".join(found.split()):
         return pdf, EditResult(ok=False, error="verification_failed")
-    return out, EditResult(ok=True, font_substituted=True)
+    return out, EditResult(ok=True, font_substituted=True, font_family="LiberationSans")

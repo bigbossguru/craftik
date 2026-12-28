@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from craftik.pdf import PdfOperationError
 from craftik.pdf._open import open_pdf
 from craftik.pdf.analyze import Box, rect_to_mupdf, to_mupdf
-from craftik.pdf.edit import patch_area, replace_text
+from craftik.pdf.edit import EditResult, patch_area, replace_text
 from craftik.pdf.fonts import can_draw, family_font
 from craftik.pdf.structure import page_spans
 
@@ -96,23 +96,34 @@ def _page(doc: pymupdf.Document, number: int) -> pymupdf.Page:
     return doc[number]
 
 
-def _replace(pdf: bytes, op: ReplaceText) -> tuple[bytes, OpResult]:
+def _op_result(result: EditResult) -> OpResult:
+    return OpResult(
+        ok=result.ok,
+        error=result.error,
+        warning=result.warning,
+        font_substituted=result.font_substituted,
+    )
+
+
+def _replace(pdf: bytes, op: ReplaceText, *, x_shift: float = 0.0) -> tuple[bytes, OpResult, float]:
+    """Apply one replace. `x_shift` compensates for earlier reflows on this baseline."""
     doc = open_pdf(pdf)
     page = _page(doc, op.page)
     ox, oy = to_mupdf(page, (op.x, op.y))
+    ox += x_shift
     for span in page_spans(page):
         for i, (cx, cy) in enumerate(span.char_origin):
-            if abs(cx - ox) <= TOLERANCE and abs(cy - oy) <= TOLERANCE:
-                out, result = replace_text(
-                    pdf, op.page, span.id, i, i + len(op.old), op.text, expected=op.old
-                )
-                return out, OpResult(
-                    ok=result.ok,
-                    error=result.error,
-                    warning=result.warning,
-                    font_substituted=result.font_substituted,
-                )
-    return pdf, OpResult(ok=False, error="stale_target")
+            if abs(cx - ox) > TOLERANCE or abs(cy - oy) > TOLERANCE:
+                continue
+            # After a prior reflow, unshifted X/Y can land on a different glyph. With
+            # x_shift applied, still require the expected text at the hit.
+            if span.text[i : i + len(op.old)] != op.old:
+                continue
+            out, result = replace_text(
+                pdf, op.page, span.id, i, i + len(op.old), op.text, expected=op.old
+            )
+            return out, _op_result(result), result.tail_shift
+    return pdf, OpResult(ok=False, error="stale_target"), 0.0
 
 
 def _add_text(pdf: bytes, op: AddText) -> tuple[bytes, OpResult]:
@@ -193,10 +204,23 @@ def apply_ops(
     images: dict[str, bytes],
 ) -> tuple[bytes, list[OpResult]]:
     results: list[OpResult] = []
+    # After a mid-line reflow, glyphs to the right move. Later ops still carry the
+    # pre-edit X from analyze — accumulate MuPDF-space shifts per baseline.
+    shifts: list[tuple[int, float, float, float]] = []
     for op in ops:
         try:
             if isinstance(op, ReplaceText):
-                pdf, result = _replace(pdf, op)
+                doc = open_pdf(pdf)
+                page = _page(doc, op.page)
+                ox, oy = to_mupdf(page, (op.x, op.y))
+                x_shift = sum(
+                    dx
+                    for page_no, baseline, edit_x, dx in shifts
+                    if page_no == op.page and abs(baseline - oy) <= 2.0 and edit_x <= ox + TOLERANCE
+                )
+                pdf, result, tail_shift = _replace(pdf, op, x_shift=x_shift)
+                if result.ok and tail_shift:
+                    shifts.append((op.page, oy, ox, tail_shift))
             elif isinstance(op, AddText):
                 pdf, result = _add_text(pdf, op)
             elif isinstance(op, AddImage):

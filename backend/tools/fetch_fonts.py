@@ -4,7 +4,8 @@ Files come from their official sources and are checked against pinned SHA-256 su
 Usage: uv run python tools/fetch_fonts.py [target_dir]   (default: fonts/)
 
 Liberation Sans / Serif / Mono match Arial / Times New Roman / Courier New metrics,
-Carlito matches Calibri, Caladea matches Cambria (Latin only). All under SIL OFL 1.1.
+Carlito matches Calibri, Caladea matches Cambria (Latin only), DejaVu matches itself
+(common in LibreOffice / report PDFs). All under SIL OFL 1.1.
 """
 
 import hashlib
@@ -19,6 +20,26 @@ LIBERATION_URL = (
     "liberation-fonts-ttf-2.1.5.tar.gz"
 )
 LIBERATION_SHA256 = "7191c669bf38899f73a2094ed00f7b800553364f90e2637010a69c0e268f25d0"
+DEJAVU_URL = (
+    "https://github.com/dejavu-fonts/dejavu-fonts/releases/download/version_2_37/"
+    "dejavu-fonts-ttf-2.37.tar.bz2"
+)
+DEJAVU_SHA256 = "fa9ca4d13871dd122f61258a80d01751d603b4d3ee14095d65453b4e846e17d7"
+# Archive names → our `{Family}-{Style}.ttf` layout used by resolve_font.
+_DEJAVU_RENAME = {
+    "DejaVuSans.ttf": "DejaVuSans-Regular.ttf",
+    "DejaVuSans-Bold.ttf": "DejaVuSans-Bold.ttf",
+    "DejaVuSans-Oblique.ttf": "DejaVuSans-Italic.ttf",
+    "DejaVuSans-BoldOblique.ttf": "DejaVuSans-BoldItalic.ttf",
+    "DejaVuSerif.ttf": "DejaVuSerif-Regular.ttf",
+    "DejaVuSerif-Bold.ttf": "DejaVuSerif-Bold.ttf",
+    "DejaVuSerif-Italic.ttf": "DejaVuSerif-Italic.ttf",
+    "DejaVuSerif-BoldItalic.ttf": "DejaVuSerif-BoldItalic.ttf",
+    "DejaVuSansMono.ttf": "DejaVuSansMono-Regular.ttf",
+    "DejaVuSansMono-Bold.ttf": "DejaVuSansMono-Bold.ttf",
+    "DejaVuSansMono-Oblique.ttf": "DejaVuSansMono-Italic.ttf",
+    "DejaVuSansMono-BoldOblique.ttf": "DejaVuSansMono-BoldItalic.ttf",
+}
 GOOGLE = "https://raw.githubusercontent.com/google/fonts/main/ofl"
 
 FILES: dict[str, tuple[str, str]] = {
@@ -74,9 +95,7 @@ def download(url: str, sha256: str) -> bytes:
     return data
 
 
-def main(target: Path) -> None:
-    target.mkdir(parents=True, exist_ok=True)
-    archive = download(LIBERATION_URL, LIBERATION_SHA256)
+def _extract_liberation(target: Path, archive: bytes) -> None:
     with tarfile.open(fileobj=io.BytesIO(archive), mode="r:gz") as tar:
         for member in tar.getmembers():
             name = Path(member.name).name
@@ -85,6 +104,28 @@ def main(target: Path) -> None:
                 assert source is not None
                 out = "Liberation-LICENSE.txt" if name == "LICENSE" else name
                 (target / out).write_bytes(source.read())
+
+
+def _extract_dejavu(target: Path, archive: bytes) -> None:
+    with tarfile.open(fileobj=io.BytesIO(archive), mode="r:bz2") as tar:
+        for member in tar.getmembers():
+            name = Path(member.name).name
+            if not member.isfile():
+                continue
+            if name == "LICENSE":
+                source = tar.extractfile(member)
+                assert source is not None
+                (target / "DejaVu-LICENSE.txt").write_bytes(source.read())
+            elif name in _DEJAVU_RENAME:
+                source = tar.extractfile(member)
+                assert source is not None
+                (target / _DEJAVU_RENAME[name]).write_bytes(source.read())
+
+
+def main(target: Path) -> None:
+    target.mkdir(parents=True, exist_ok=True)
+    _extract_liberation(target, download(LIBERATION_URL, LIBERATION_SHA256))
+    _extract_dejavu(target, download(DEJAVU_URL, DEJAVU_SHA256))
     for name, (url, sha256) in FILES.items():
         (target / name).write_bytes(download(url, sha256))
     print(f"fonts ready in {target}")

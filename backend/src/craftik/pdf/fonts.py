@@ -15,6 +15,9 @@ from craftik.settings import load_settings
 
 # Font families by keywords in the original font name, best match first.
 _FAMILIES: list[tuple[tuple[str, ...], tuple[str, ...]]] = [
+    (("dejavusansmono",), ("DejaVuSansMono",)),
+    (("dejavuserif",), ("DejaVuSerif",)),
+    (("dejavu",), ("DejaVuSans",)),
     (("calibri",), ("Carlito", "LiberationSans")),
     (("cambria",), ("Caladea", "LiberationSerif")),
     (("times", "georgia", "garamond", "book"), ("LiberationSerif",)),
@@ -28,6 +31,15 @@ class ResolvedFont:
     name: str
     buffer: bytes
     substituted: bool
+
+    @property
+    def family(self) -> str:
+        """'LiberationSerif-Bold' → 'LiberationSerif'; embedded aliases stay as-is."""
+        for style in ("BoldItalic", "Bold", "Italic", "Regular"):
+            suffix = f"-{style}"
+            if self.name.endswith(suffix):
+                return self.name[: -len(suffix)]
+        return self.name
 
 
 def _base_name(name: str) -> str:
@@ -60,13 +72,23 @@ def _open_font(path: Path) -> tuple[pymupdf.Font, bytes]:
 
 
 def fallback_families(span: Span) -> tuple[str, ...]:
+    """Pick open families that match the embedded font.
+
+    Prefer the font *name* over PyMuPDF's serif/mono flags: DejaVuSans is often
+    flagged as serif, which would wrongly pick Liberation Serif.
+    """
     name = span.font.lower()
     for keywords, families in _FAMILIES:
         if any(k in name for k in keywords):
             return families
-    if span.mono:
+    if span.mono or "mono" in name:
         return ("LiberationMono",)
-    return ("LiberationSerif",) if span.serif else ("LiberationSans",)
+    # "Sans" in the name beats an incorrect serif flag.
+    if "sans" in name or "gothic" in name or "grotesk" in name:
+        return ("LiberationSans",)
+    if "serif" in name or span.serif:
+        return ("LiberationSerif",)
+    return ("LiberationSans",)
 
 
 def resolve_font(
