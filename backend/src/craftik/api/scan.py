@@ -10,6 +10,7 @@ from craftik.api.jobs import JobStarted, JobStoreDep
 from craftik.api.limits import OPERATION, STEP
 from craftik.api.owner import OwnerDep
 from craftik.imaging.a4 import A4Settings
+from craftik.imaging.scan import DocumentType
 from craftik.jobs.actors import SCAN_IMAGE_TYPES, scan_operation
 from craftik.storage.files import FileNotFound, FileStore
 
@@ -24,7 +25,11 @@ class ScanModel(BaseModel):
     model_config = ConfigDict(allow_inf_nan=False)
 
 
-class DetectIn(ScanModel):
+class Typed(ScanModel):
+    document_type: DocumentType = "document"
+
+
+class DetectIn(Typed):
     file_id: str
 
 
@@ -39,11 +44,11 @@ class Enhancement(ScanModel):
     strength: float = Field(default=0.6, ge=0, le=1)
 
 
-class PreviewIn(ScanPage, Enhancement):
+class PreviewIn(ScanPage, Enhancement, Typed):
     pass
 
 
-class BuildIn(Enhancement):
+class BuildIn(Enhancement, Typed):
     pages: list[ScanPage] = Field(min_length=1, max_length=100)
     a4: A4Settings = A4Settings()
 
@@ -90,6 +95,6 @@ def scan_preview(
 def scan_build(
     body: BuildIn, owner: OwnerDep, files: FileStoreDep, jobs: JobStoreDep
 ) -> JobStarted:
-    """The A4 PDF, one page per photo, in order."""
+    """The A4 PDF, in order: one page per photo; cards and passports two photos to a page."""
     _own_images(files, owner, [p.file_id for p in body.pages])
     return _start(jobs, owner, "scan_build", body.model_dump(mode="json"))

@@ -310,7 +310,7 @@ export interface paths {
         put?: never;
         /**
          * Scan Build
-         * @description The A4 PDF, one page per photo, in order.
+         * @description The A4 PDF, in order: one page per photo; cards and passports two photos to a page.
          */
         post: operations["scan_build"];
         delete?: never;
@@ -498,6 +498,12 @@ export interface components {
              */
             a4: components["schemas"]["A4Settings"];
             /**
+             * Document Type
+             * @default document
+             * @enum {string}
+             */
+            document_type: "document" | "id_card" | "passport";
+            /**
              * Mode
              * @default color
              * @enum {string}
@@ -555,6 +561,12 @@ export interface components {
         };
         /** DetectIn */
         DetectIn: {
+            /**
+             * Document Type
+             * @default document
+             * @enum {string}
+             */
+            document_type: "document" | "id_card" | "passport";
             /** File Id */
             file_id: string;
         };
@@ -766,6 +778,12 @@ export interface components {
                 number,
                 number
             ][] | null;
+            /**
+             * Document Type
+             * @default document
+             * @enum {string}
+             */
+            document_type: "document" | "id_card" | "passport";
             /** File Id */
             file_id: string;
             /**

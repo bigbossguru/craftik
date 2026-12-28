@@ -31,6 +31,13 @@ describe("autoshoot", () => {
     expect(last).toEqual({ shoot: false, hint: "Держите ровно" });
   });
 
+  it("shoots an ID card that takes less of the frame than a sheet must", () => {
+    const card: Frame = { ...sheet, corners: [[0.3, 0.35], [0.7, 0.35], [0.7, 0.75], [0.3, 0.75]] };
+    const shoots = (auto: ReturnType<typeof createAutoShoot>) => [0, 800].map((t) => auto.update(card, t).shoot);
+    expect(shoots(createAutoShoot())).toEqual([false, false]);
+    expect(shoots(createAutoShoot("id_card"))).toEqual([false, true]);
+  });
+
   it.each<[string, Frame]>([
     ["Мало света", { ...sheet, brightness: 30 }],
     [

@@ -25,9 +25,11 @@ from craftik.imaging.pictures import open_picture
 from craftik.imaging.scan import (
     DETECT_SIZE,
     MAX_SIDE,
+    DocumentType,
     Mode,
     detect_corners,
     enhance,
+    lay_flat,
     load_image,
     warp,
 )
@@ -233,6 +235,7 @@ def _scan_page(
     page: dict[str, Any],
     mode: Mode,
     strength: float,
+    document_type: DocumentType,
     max_side: int = MAX_SIDE,
 ) -> np.ndarray:
     meta = ctx.files.get(str(page["file_id"]), owner_id)
@@ -241,11 +244,13 @@ def _scan_page(
     image = load_image(ctx.files.path(meta).read_bytes(), max_side)
     corners = page.get("corners")
     if corners:
-        image = warp(image, [(float(x), float(y)) for x, y in corners])
+        image = warp(image, [(float(x), float(y)) for x, y in corners], document_type)
     rotate = int(page.get("rotate", 0)) % 360
     if rotate:
         image = cv2.rotate(image, _ROTATIONS[rotate])
-    return enhance(image, mode, strength)
+    if document_type != "document":
+        image = lay_flat(image)
+    return enhance(image, mode, strength, document_type)
 
 
 @dramatiq.actor(max_retries=0, time_limit=PDF_TIME_LIMIT_MS * 3, queue_name=HEAVY)
@@ -272,17 +277,19 @@ def _scan_operation(job_id: str, owner_id: str, kind: str) -> None:
     ctx.jobs.update(job_id, status=JobStatus.running, progress=0.05)
     mode: Mode = params.get("mode", "color")
     strength = float(params.get("strength", 0.6))
+    document_type: DocumentType = params.get("document_type", "document")
     try:
         if kind == "scan_detect":
             meta = ctx.files.get(str(params["file_id"]), owner_id)
-            corners = detect_corners(load_image(ctx.files.path(meta).read_bytes(), DETECT_SIZE))
+            photo = load_image(ctx.files.path(meta).read_bytes(), DETECT_SIZE)
+            corners = detect_corners(photo, document_type)
             ctx.jobs.update(
                 job_id, status=JobStatus.done, progress=1.0, result={"corners": json.dumps(corners)}
             )
             return
         if kind == "scan_preview":
             # The preview is made from a small copy: same look, a fraction of the work.
-            image = _scan_page(ctx, owner_id, params, mode, strength, PREVIEW_SOURCE)
+            image = _scan_page(ctx, owner_id, params, mode, strength, document_type, PREVIEW_SOURCE)
             h, w = image.shape[:2]
             scale = min(1.0, PREVIEW_SIZE / max(h, w))
             small = cv2.resize(
@@ -300,10 +307,11 @@ def _scan_operation(job_id: str, owner_id: str, kind: str) -> None:
             def processed() -> Iterator[np.ndarray]:
                 # One page in memory at a time: each goes into the PDF before the next is read.
                 for number, page in enumerate(pages):
-                    yield _scan_page(ctx, owner_id, page, mode, strength)
+                    yield _scan_page(ctx, owner_id, page, mode, strength, document_type)
                     ctx.jobs.update(job_id, progress=0.05 + 0.85 * (number + 1) / len(pages))
 
-            pdf = build_pdf(processed(), A4Settings.model_validate(params.get("a4") or {}))
+            a4 = A4Settings.model_validate(params.get("a4") or {})
+            pdf = build_pdf(processed(), a4, document_type)
             result = ctx.files.save(owner_id, "Документ.pdf", io.BytesIO(pdf), MAX_RESULT_BYTES)
     except PdfOperationError as error:
         ctx.jobs.update(job_id, status=JobStatus.failed, error_code=error.code)

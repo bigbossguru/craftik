@@ -31,15 +31,19 @@ import { CornerEditor } from "./CornerEditor";
 import { preparePhoto } from "./prepare";
 import {
   addPage,
+  buildLabel,
   emptyScan,
   movePage,
   readyPages,
   removePage,
-  rotatePage,
+  searchAgain,
   setSettings,
+  sheetPlace,
   toBuildRequest,
+  turnPage,
   updatePage,
   type Corners,
+  type DocumentType,
   type ScanPage,
   type ScanState,
   type Settings,
@@ -48,7 +52,20 @@ import {
 const MAX_PHOTOS = 100;
 const ACCEPT = "image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif";
 
-const previewKey = (p: ScanPage, s: Settings) => JSON.stringify([p.corners, p.rotate, s.mode, s.strength]);
+const DOCUMENT_TYPES: [DocumentType, string][] = [
+  ["document", "Обычный документ"],
+  ["id_card", "ID-карта"],
+  ["passport", "Паспорт"],
+];
+const HINTS: Record<DocumentType, string> = {
+  document: "Каждое фото станет страницей A4.",
+  id_card:
+    "Загрузите лицевую и обратную стороны: каждые 2 фото разместятся на одном белом листе A4 в реальном размере (1:1).",
+  passport: "Загрузите фото разворотов: на одном листе A4 разместится до 2 разворотов в реальном размере (1:1).",
+};
+
+const previewKey = (p: ScanPage, s: Settings) =>
+  JSON.stringify([p.corners, p.rotate, s.mode, s.strength, s.documentType]);
 
 // A phone cannot decode a hundred photos at once, and every preview is a job in the shared
 // queue: photos are prepared two at a time, previews made three at a time.
@@ -56,19 +73,33 @@ const photoQueue = createLimiter(2);
 const previewQueue = createLimiter(3);
 
 /** Stored preview of a page with its current corners, rotation and enhancement. */
-async function makePreview(fileId: string, p: Pick<ScanPage, "corners" | "rotate">, s: Pick<Settings, "mode" | "strength">) {
+async function makePreview(fileId: string, p: Pick<ScanPage, "corners" | "rotate">, s: Pick<Settings, "mode" | "strength" | "documentType">) {
   const file = await runJob(() =>
     api.POST("/api/v1/scan/preview", {
-      body: { file_id: fileId, corners: p.corners, rotate: p.rotate, mode: s.mode, strength: s.strength },
+      body: {
+        file_id: fileId,
+        corners: p.corners,
+        rotate: p.rotate,
+        mode: s.mode,
+        strength: s.strength,
+        document_type: s.documentType,
+      },
     }),
   );
   return file.id;
 }
 
+async function findSheet(fileId: string, documentType: DocumentType): Promise<Corners | null> {
+  const job = await followJob(() =>
+    api.POST("/api/v1/scan/detect", { body: { file_id: fileId, document_type: documentType } }),
+  );
+  return job.status === "done" ? (JSON.parse(job.result?.corners ?? "null") as Corners | null) : null;
+}
+
 /** `found[i]`: the sheet the camera already saw (null — the whole photo); undefined — ask the server. */
 export type AddPhotos = (files: File[], found?: (Corners | null | undefined)[]) => void;
 
-export function PhotoToPdf({ Camera }: { Camera?: ComponentType<{ onPhotos: AddPhotos }> }) {
+export function PhotoToPdf({ Camera }: { Camera?: ComponentType<{ onPhotos: AddPhotos; documentType: DocumentType }> }) {
   const [state, setState] = useState<ScanState>(emptyScan);
   const [editing, setEditing] = useState<string | null>(null);
   const [building, setBuilding] = useState<number | null>(null);
@@ -122,6 +153,31 @@ export function PhotoToPdf({ Camera }: { Camera?: ComponentType<{ onPhotos: AddP
     [],
   );
 
+  /** The sheet on a photo, for the document type chosen by the time the answer comes. */
+  const detect = async (fileId: string): Promise<Corners | null> => {
+    for (;;) {
+      const type = latest.current.settings.documentType;
+      const corners = await findSheet(fileId, type);
+      if (!searchAgain(type, latest.current.settings.documentType, corners)) return corners;
+    }
+  };
+
+  const chooseType = (documentType: DocumentType) => {
+    const before = latest.current;
+    const from = before.settings.documentType;
+    latest.current = setSettings(before, { documentType }); // detect() below reads it at once
+    setState((s) => setSettings(s, { documentType }));
+    before.pages.forEach(({ id, fileId, status, corners, detected }) => {
+      const untouched = corners === (detected ?? null); // corners set by hand are kept
+      if (!fileId || status !== "ready" || !untouched || !searchAgain(from, documentType, corners)) return;
+      patch(id, { status: "detecting" });
+      void photoQueue(async () => {
+        const found = await detect(fileId).catch(() => corners);
+        patch(id, { corners: found, detected: found, status: "ready" });
+      });
+    });
+  };
+
   /** Photos from the gallery or the camera: upload, find the sheet (unless known), preview. */
   const add: AddPhotos = (files, found) => {
     setError(null);
@@ -142,12 +198,14 @@ export function PhotoToPdf({ Camera }: { Camera?: ComponentType<{ onPhotos: AddP
           const stored = await uploadFile(prepared, () => {});
           patch(id, { fileId: stored.id, status: "detecting" });
           let corners = known ?? null;
-          if (known === undefined) {
-            const job = await followJob(() => api.POST("/api/v1/scan/detect", { body: { file_id: stored.id } }));
-            corners = job.status === "done" ? (JSON.parse(job.result?.corners ?? "null") as Corners | null) : null;
-          }
+          if (known === undefined) corners = await detect(stored.id);
           patch(id, { corners, detected: corners, status: "ready" });
-          const originalId = await makePreview(stored.id, { corners: null, rotate: 0 }, { mode: "original", strength: 0 });
+          // As a plain document: the corner editor needs the photo exactly as it was taken.
+          const originalId = await makePreview(
+            stored.id,
+            { corners: null, rotate: 0 },
+            { mode: "original", strength: 0, documentType: "document" },
+          );
           patch(id, { originalId });
         } catch (e) {
           patch(id, { status: "failed", error: messageFor(e instanceof UploadError ? e.code : "") });
@@ -175,21 +233,30 @@ export function PhotoToPdf({ Camera }: { Camera?: ComponentType<{ onPhotos: AddP
   const ready = readyPages(state).length;
   const busy = state.pages.some((p) => p.status === "uploading" || p.status === "detecting");
   const edited = state.pages.find((p) => p.id === editing);
+  const { documentType } = state.settings;
+  const typeChoice = (
+    <Choice label="Что снимаем" value={documentType} options={DOCUMENT_TYPES} onChange={chooseType} />
+  );
 
   return (
     <section className="flex flex-col gap-5">
       {!state.pages.length ? (
         <div className="mx-auto w-full max-w-2xl space-y-3">
-          {Camera && <Camera onPhotos={add} />}
+          {typeChoice}
+          {Camera && <Camera onPhotos={add} documentType={documentType} />}
           <FileDropzone onFiles={add} accept={ACCEPT} multiple />
           <p className="text-muted-foreground text-center text-sm">
-            JPEG, PNG, WebP и HEIC (фото с iPhone). Каждое фото станет страницей A4.
+            JPEG, PNG, WebP и HEIC (фото с iPhone). {HINTS[documentType]}
           </p>
         </div>
       ) : (
         <>
+          <div className="space-y-1.5">
+            {typeChoice}
+            {documentType !== "document" && <p className="text-muted-foreground text-sm">{HINTS[documentType]}</p>}
+          </div>
           <div className="flex flex-wrap items-center gap-2">
-            {Camera && <Camera onPhotos={add} />}
+            {Camera && <Camera onPhotos={add} documentType={documentType} />}
             <label className="border-border hover:bg-muted inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border px-3 text-sm font-medium">
               <ImagePlus className="size-4" aria-hidden /> Добавить фото
               <input
@@ -205,7 +272,7 @@ export function PhotoToPdf({ Camera }: { Camera?: ComponentType<{ onPhotos: AddP
               />
             </label>
             <span className="text-muted-foreground text-sm">
-              Страниц: {state.pages.length}. Перетащите, чтобы поменять порядок.
+              {documentType === "document" ? "Страниц" : "Фото"}: {state.pages.length}. Перетащите, чтобы поменять порядок.
             </span>
           </div>
           <PageStrip state={state} setState={setState} onCorners={setEditing} />
@@ -217,7 +284,7 @@ export function PhotoToPdf({ Camera }: { Camera?: ComponentType<{ onPhotos: AddP
               disabled={!ready || busy || building !== null}
               onClick={build}
             >
-              {building !== null ? "Собираем PDF…" : `Создать PDF (${ready})`}
+              {building !== null ? "Собираем PDF…" : buildLabel(state)}
             </Button>
             {busy && <span className="text-muted-foreground text-sm">Обрабатываем фото…</span>}
           </div>
@@ -272,7 +339,15 @@ function PageStrip({
         <SortableContext items={ids} strategy={rectSortingStrategy}>
           <ol className="grid grid-cols-[repeat(auto-fill,minmax(140px,1fr))] justify-items-center gap-x-3 gap-y-5">
             {state.pages.map((page, i) => (
-              <SortableSheet key={page.id} page={page} position={i} setState={setState} onCorners={onCorners} />
+              <SortableSheet
+                key={page.id}
+                page={page}
+                position={i}
+                card={state.settings.documentType !== "document"}
+                place={sheetPlace(state, page.id)}
+                setState={setState}
+                onCorners={onCorners}
+              />
             ))}
           </ol>
         </SortableContext>
@@ -284,11 +359,16 @@ function PageStrip({
 function SortableSheet({
   page,
   position,
+  card,
+  place,
   setState,
   onCorners,
 }: {
   page: ScanPage;
   position: number;
+  /** Lies on its long side, two to an A4 sheet. */
+  card: boolean;
+  place: string | null;
   setState: React.Dispatch<React.SetStateAction<ScanState>>;
   onCorners: (id: string) => void;
 }) {
@@ -305,7 +385,10 @@ function SortableSheet({
         {...attributes}
         {...listeners}
         aria-label={`Страница ${position + 1}: ${page.name}`}
-        className="bg-paper grid h-[180px] w-[128px] place-items-center overflow-hidden shadow-[0_1px_2px_rgb(27_36_48/0.18),0_0_0_1px_rgb(27_36_48/0.06)] outline-none focus-visible:ring-stamp focus-visible:ring-2"
+        className={cn(
+          "bg-paper grid w-[128px] place-items-center overflow-hidden shadow-[0_1px_2px_rgb(27_36_48/0.18),0_0_0_1px_rgb(27_36_48/0.06)] outline-none focus-visible:ring-stamp focus-visible:ring-2",
+          card ? "h-[91px]" : "h-[180px]",
+        )}
       >
         {page.status === "failed" ? (
           <span className="text-seal p-2 text-center text-xs">{page.error}</span>
@@ -316,13 +399,14 @@ function SortableSheet({
           <LoaderCircle className="text-muted-foreground size-6 animate-spin motion-reduce:animate-none" aria-label="Обрабатываем" />
         )}
       </div>
+      {place && <span className="text-xs whitespace-nowrap tabular-nums">{place}</span>}
       <div className="flex items-center gap-0.5">
         <span className="text-muted-foreground w-6 text-center text-sm tabular-nums">{position + 1}</span>
         <Button variant="ghost" size="icon-sm" aria-label="Края листа" disabled={page.status !== "ready"} onClick={() => onCorners(page.id)}>
           <Crop aria-hidden />
         </Button>
         <Button variant="ghost" size="icon-sm" aria-label="Повернуть" disabled={page.status !== "ready"} onClick={() => {
-          setState((s) => rotatePage(s, page.id, 90));
+          setState((s) => turnPage(s, page.id));
         }}>
           <RotateCw aria-hidden />
         </Button>
@@ -338,6 +422,7 @@ function SortableSheet({
 }
 
 function SettingsPanel({ settings, onChange }: { settings: Settings; onChange: (c: Partial<Settings>) => void }) {
+  const ownLayout = settings.documentType === "document"; // cards have a fixed place on the sheet
   const a4 = (change: Partial<Settings["a4"]>) => onChange({ a4: { ...settings.a4, ...change } });
   return (
     <section aria-label="Настройки" className="grid gap-4 rounded-xl border p-4 sm:grid-cols-2">
@@ -360,9 +445,13 @@ function SettingsPanel({ settings, onChange }: { settings: Settings; onChange: (
           className="accent-stamp w-full"
         />
       </label>
-      <Choice label="Ориентация" value={settings.a4.orientation} options={[["auto", "Авто"], ["portrait", "Книжная"], ["landscape", "Альбомная"]]} onChange={(orientation) => a4({ orientation })} />
-      <Choice label="Размещение" value={settings.a4.fit} options={[["fit", "Вписать с полями"], ["fill", "Заполнить лист"]]} onChange={(fit) => a4({ fit })} />
-      <Choice label="Поля" value={settings.a4.margins} options={[["none", "Нет"], ["narrow", "Узкие"], ["normal", "Обычные"]]} onChange={(margins) => a4({ margins })} />
+      {ownLayout && (
+        <>
+          <Choice label="Ориентация" value={settings.a4.orientation} options={[["auto", "Авто"], ["portrait", "Книжная"], ["landscape", "Альбомная"]]} onChange={(orientation) => a4({ orientation })} />
+          <Choice label="Размещение" value={settings.a4.fit} options={[["fit", "Вписать с полями"], ["fill", "Заполнить лист"]]} onChange={(fit) => a4({ fit })} />
+          <Choice label="Поля" value={settings.a4.margins} options={[["none", "Нет"], ["narrow", "Узкие"], ["normal", "Обычные"]]} onChange={(margins) => a4({ margins })} />
+        </>
+      )}
       <Choice label="Качество" value={settings.a4.dpi} options={[[150, "150 DPI"], [300, "300 DPI"]]} onChange={(dpi) => a4({ dpi })} />
       <Choice label="Размер файла" value={settings.a4.size} options={[["normal", "Обычный"], ["small", "Уменьшенный"]]} onChange={(size) => a4({ size })} />
     </section>
