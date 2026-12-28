@@ -46,27 +46,30 @@ def test_longer_text_is_compressed_or_flagged() -> None:
     assert "16 декабря 2026 г." in _text(out)
 
 
-def test_wider_cyrillic_word_does_not_overlap_following_digits() -> None:
-    """Latin→Cyrillic mid-line: claim the following space and squeeze so '1031' stays clear."""
+def test_wider_cyrillic_word_reflows_rest_of_line_without_squash() -> None:
+    """Latin→Cyrillic mid-line: keep natural width and rewrite the tail, do not squash glyphs."""
     import pytest
 
     from craftik.settings import load_settings
 
-    font = load_settings().fonts_dir / "DejaVuSans-Regular.ttf"
-    if not font.exists():
+    font_path = load_settings().fonts_dir / "DejaVuSans-Regular.ttf"
+    if not font_path.exists():
         pytest.skip("DejaVu fonts not fetched")
     doc = pymupdf.open()
     page = doc.new_page()
-    page.insert_font(fontname="dj", fontfile=str(font))
+    page.insert_font(fontname="dj", fontfile=str(font_path))
     page.insert_text((72, 100), "Celnici 1031/4", fontname="dj", fontsize=12)
     pdf = bytes(doc.tobytes())
     span_id, start, end = _target(pdf, "Celnici")
     out, result = replace_text(pdf, 0, span_id, start, end, "Целници")
     assert result.ok, result.error
-    spans = page_spans(pymupdf.open("pdf", out)[0])
-    new = next(s for s in spans if "Целниц" in s.text)
-    digits = next(s for s in spans if "1031" in s.text)
-    assert new.char_x[-1][1] <= digits.char_x[digits.text.index("1")][0] + 0.15
+    assert result.compressed <= 0.05
+    assert "Целници 1031/4" in _text(out)
+    face = pymupdf.Font(fontfile=str(font_path))
+    natural = face.text_length("Целници", fontsize=12)
+    drawn = next(s for s in page_spans(pymupdf.open("pdf", out)[0]) if s.text.startswith("Целниц"))
+    word_w = drawn.char_x[len("Целници") - 1][1] - drawn.char_x[0][0]
+    assert word_w >= natural * 0.95 - 0.2
 
 
 def test_patch_on_scan() -> None:

@@ -112,6 +112,20 @@ def _replace(pdf: bytes, op: ReplaceText) -> tuple[bytes, OpResult]:
                     warning=result.warning,
                     font_substituted=result.font_substituted,
                 )
+    # After an earlier edit reflowed this line, origins moved: find `old` on the same baseline.
+    for span in page_spans(page):
+        if op.old not in span.text or abs(span.origin[1] - oy) > 2.0:
+            continue
+        i = span.text.index(op.old)
+        out, result = replace_text(
+            pdf, op.page, span.id, i, i + len(op.old), op.text, expected=op.old
+        )
+        return out, OpResult(
+            ok=result.ok,
+            error=result.error,
+            warning=result.warning,
+            font_substituted=result.font_substituted,
+        )
     return pdf, OpResult(ok=False, error="stale_target")
 
 

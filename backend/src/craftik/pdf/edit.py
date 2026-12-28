@@ -118,10 +118,12 @@ def replace_text(
     x0 = span.char_x[start][0]
     top, bottom = span.bbox[1], span.bbox[3]
 
-    # Wider replacements (Latin→Cyrillic) must not paint over the rest of the line: claim
-    # following spaces as room and squeeze the insert to fit. Digits after the word stay put.
+    # If the new word is only slightly wider, claim following spaces and squeeze ≤5 %.
+    # If it still does not fit (typical Latin→Cyrillic), reflow the rest of the span at
+    # natural width — never squash the edited word into the old Latin slot.
     expand_end = end
     insert = new_text
+    reflow_tail = False
     room = span.char_x[end - 1][1] - x0
     if not span.text[end:].strip():
         room = max(room, span.bbox[2] - x0)
@@ -139,6 +141,13 @@ def replace_text(
         if expand_end > end and not new_text[-1].isspace():
             insert = new_text + " "
             width = face.text_length(insert, fontsize=span.size)
+        if width > room and room > 0 and (1 - room / width) > MAX_COMPRESSION:
+            # Rewrite from the edit through the end of the span so glyphs stay full-width.
+            expand_end = len(span.text)
+            insert = new_text + span.text[end:]
+            width = face.text_length(insert, fontsize=span.size)
+            room = max(room, span.bbox[2] - x0)
+            reflow_tail = True
 
     x1 = span.char_x[expand_end - 1][1]
     removed = span.text[start:expand_end]
@@ -173,10 +182,11 @@ def replace_text(
         origin = pymupdf.Point(x0, span.origin[1])
         morph = None
         if width > room > 0:
-            # Always fit in the cleared slot — overlap is worse than squeezing past 5 %.
-            compressed = 1 - room / width
-            morph = (origin, pymupdf.Matrix(1 - compressed, 1))
-            if compressed > MAX_COMPRESSION:
+            needed = 1 - room / width
+            if needed <= MAX_COMPRESSION:
+                compressed = needed
+                morph = (origin, pymupdf.Matrix(1 - needed, 1))
+            else:
                 warning = "too_long"
         page.insert_text(
             origin,
@@ -191,13 +201,14 @@ def replace_text(
     result_page = pymupdf.open("pdf", out)[page_no]
     if _chars(result_page.get_text()) != _chars(before) - _chars(removed) + _chars(insert):
         return pdf, EditResult(ok=False, error="verification_failed")
-    following = next(
-        (i for i in range(expand_end, len(span.text)) if not span.text[i].isspace()), None
-    )
-    if following is not None and not _still_at(
-        result_page, span.text[following], span.char_origin[following]
-    ):
-        return pdf, EditResult(ok=False, error="text_shifted")
+    if not reflow_tail:
+        following = next(
+            (i for i in range(expand_end, len(span.text)) if not span.text[i].isspace()), None
+        )
+        if following is not None and not _still_at(
+            result_page, span.text[following], span.char_origin[following]
+        ):
+            return pdf, EditResult(ok=False, error="text_shifted")
     return out, EditResult(
         ok=True,
         font_substituted=substituted,

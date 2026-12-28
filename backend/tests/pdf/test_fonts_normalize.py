@@ -63,6 +63,34 @@ def test_dejavu_cyrillic_edit_uses_dejavu_not_liberation_serif() -> None:
     assert all("Liberation" not in s.font for s in edited)
 
 
+def test_two_wider_edits_on_same_line_both_apply() -> None:
+    """Reflow after the first wider word must not block a later word on that line."""
+    import pytest
+
+    from craftik.settings import load_settings
+
+    font_path = load_settings().fonts_dir / "DejaVuSans-Regular.ttf"
+    if not font_path.exists():
+        pytest.skip("DejaVu fonts not fetched")
+    doc = pymupdf.open()
+    page = doc.new_page()
+    page.insert_font(fontname="dj", fontfile=str(font_path))
+    page.insert_text((72, 100), "Celnici 1031 Praha", fontname="dj", fontsize=12)
+    pdf = bytes(doc.tobytes())
+    cx, cy = _at(pdf, "Celnici")
+    px, py = _at(pdf, "Praha")
+    out, results = apply_ops(
+        pdf,
+        [
+            ReplaceText(page=0, x=cx, y=cy, old="Celnici", text="Целници"),
+            ReplaceText(page=0, x=px, y=py, old="Praha", text="Прага"),
+        ],
+        {},
+    )
+    assert [r.ok for r in results] == [True, True], results
+    assert "Целници 1031 Прага" in _text(out)
+
+
 def test_replace_keeping_embedded_has_no_substitute() -> None:
     pdf = (CORPUS / "chromium-00-arial.pdf").read_bytes()
     x, y = _at(pdf, "16.12.2026")
