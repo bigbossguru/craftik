@@ -108,6 +108,29 @@ def test_card_on_a_wooden_desk_is_not_cut_out_with_the_wood() -> None:
         assert abs(fx - tx) < 0.02 and abs(fy - ty) < 0.02, (found, card.corners)
 
 
+def test_both_pages_of_a_passport_are_kept_across_a_dark_fold() -> None:
+    spread = make_spread().astype(np.float32)
+    spread[:, :700] *= 1.12  # a laminated page is lighter than the paper one
+    spread[:, 680:720] *= 0.55  # the shadow in the fold
+    photo = wooden_desk(2000, 1500)
+    photo[250:1250, 300:1700] = np.clip(spread, 0, 255)
+    found = detect_corners(photo.astype(np.uint8), "passport")
+    assert found is not None
+    true = [(0.15, 1 / 6), (0.85, 1 / 6), (0.85, 5 / 6), (0.15, 5 / 6)]
+    assert np.abs(np.array(found) - true).max() < 0.02, found
+
+
+def test_one_page_is_not_taken_for_the_whole_passport() -> None:
+    spread = make_spread()
+    spread[:, 680:720] = spread[:, 680:720] * 0.55  # the shadow in the fold
+    spread[620:, :260] = 35  # a dark portrait in the very corner hides the outline
+    photo = wooden_desk(2000, 1500)
+    photo[250:1250, 300:1700] = spread
+    found = detect_corners(photo.astype(np.uint8), "passport")
+    # One page on its side has the proportions of the spread; the whole photo is the safe answer.
+    assert found is None or found[1][0] - found[0][0] > 0.65, found
+
+
 @pytest.mark.parametrize("wood", [False, True])
 def test_no_edge_of_a_card_with_round_corners_is_cut_off(wood: bool) -> None:
     card = make_card_photo(desk=wooden_desk(1600, 1200) if wood else None)

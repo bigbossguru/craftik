@@ -41,6 +41,10 @@ SIDE_GAP = 12
 """How far from a side, in pixels of the search copy, the colours are compared."""
 MIN_CONTRAST = 10
 """Colour difference (Lab) between a document and the desk. Paper on both sides gives 2 to 5."""
+OTHER_PAGE = 0.7
+"""Lightness behind one side, from the desk (0) to the page itself (1), that means more paper."""
+MIN_QUALITY = 0.2
+"""Shapes less like the document than this are chance outlines: keeping the photo is safer."""
 SPARE = 1.5
 """Pixels of the search copy left around a card: a sliver of the desk is better than lost print."""
 
@@ -94,27 +98,37 @@ def _along_the_frame(quad: np.ndarray, w: int, h: int) -> bool:
     return any(int(np.sum(d < near)) >= 2 for d in (x, y, w - x, h - y))
 
 
-def _stands_out(quad: np.ndarray, smooth_lab: np.ndarray) -> bool:
+def _stands_out(quad: np.ndarray, smooth_lab: np.ndarray, document_type: DocumentType) -> bool:
     """The desk begins behind every side. A table or a picture inside the document has the
-    same paper on both sides of its frame."""
+    same paper on both sides of its frame; one page of a passport has the other page behind
+    the fold: as light as itself, unlike the desk behind the other sides."""
     h, w = smooth_lab.shape[:2]
     corners = _order(quad)
     along = np.linspace(0.1, 0.9, 60)[:, None]
+    behind, within = [], []
     for a, b in zip(corners, np.roll(corners, -1, axis=0), strict=True):
         dx, dy = (b - a) / max(float(np.linalg.norm(b - a)), 1e-6)
         points = a + along * (b - a)
         outward = np.array([dy, -dx]) * SIDE_GAP  # the corners go clockwise
         colours = []
-        for side in (points + outward, points - outward):
+        # Outside, inside, and farther outside: past the shadow in the fold of a passport.
+        for side in (points + outward, points - outward, points + 3 * outward):
             x = np.clip(side[:, 0], 0, w - 1).astype(int)
             y = np.clip(side[:, 1], 0, h - 1).astype(int)
             colours.append(smooth_lab[y, x].astype(np.float32))
         if np.median(np.linalg.norm(colours[0] - colours[1], axis=1)) < MIN_CONTRAST:
             return False
-    return True
+        behind.append(max(float(np.median(colours[k][:, 0])) for k in (0, 2)))
+        within.append(float(np.median(colours[1][:, 0])))
+    if document_type != "passport":
+        return True
+    desk, page = float(np.median(behind)), float(np.median(within))
+    return page - desk < MIN_CONTRAST or max(behind) - desk < OTHER_PAGE * (page - desk)
 
 
-def _card_masks(smooth: np.ndarray, smooth_lab: np.ndarray) -> list[np.ndarray]:
+def _card_masks(
+    smooth: np.ndarray, smooth_lab: np.ndarray, document_type: DocumentType
+) -> list[np.ndarray]:
     """Where a card may be on a patterned desk: the grain is smoothed away, and colour tells
     the card from the desk where brightness does not."""
     edges = cv2.Canny(cv2.cvtColor(smooth, cv2.COLOR_BGR2GRAY), 40, 120)
@@ -126,6 +140,9 @@ def _card_masks(smooth: np.ndarray, smooth_lab: np.ndarray) -> list[np.ndarray]:
     for split in splits:
         for mask in (split, cv2.bitwise_not(split)):
             masks.append(cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((9, 9), np.uint8)))
+            if document_type == "passport":  # the shadow in the fold parts the two pages
+                joined = cv2.morphologyEx(masks[-1], cv2.MORPH_CLOSE, np.ones((25, 25), np.uint8))
+                masks.append(joined)
     return masks
 
 
@@ -185,7 +202,7 @@ def detect_corners(image: np.ndarray, document_type: DocumentType = "document") 
     if document_type != "document":
         smooth = cv2.medianBlur(small, 11)
         smooth_lab = cv2.cvtColor(smooth, cv2.COLOR_BGR2LAB)
-        masks += _card_masks(smooth, smooth_lab)
+        masks += _card_masks(smooth, smooth_lab, document_type)
     for mask in masks:
         contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         for contour in sorted(contours, key=cv2.contourArea, reverse=True)[:5]:
@@ -196,16 +213,16 @@ def detect_corners(image: np.ndarray, document_type: DocumentType = "document") 
             if len(quad) != 4 or area < min_area or _whole_frame(quad, sw, sh):
                 continue
             if document_type != "document" and (
-                _along_the_frame(quad, sw, sh) or not _stands_out(quad, smooth_lab)
+                _along_the_frame(quad, sw, sh) or not _stands_out(quad, smooth_lab, document_type)
             ):
                 continue
             if document_type == "id_card" and _part_of_card(quad, area / (sh * sw)):
                 continue
-            score = area * _likeness(quad, document_type)
+            quality = _likeness(quad, document_type)
             if document_type != "document":  # a piece of the desk caught along leaves gaps
-                score *= min(1.0, cv2.contourArea(contour) / area) ** 4
-            if score > 0:
-                candidates.append((score, quad, hull))
+                quality *= min(1.0, cv2.contourArea(contour) / area) ** 4
+            if quality >= MIN_QUALITY:
+                candidates.append((area * quality, quad, hull))
     if not candidates:
         return None
     _, quad, hull = max(candidates, key=lambda c: c[0])
