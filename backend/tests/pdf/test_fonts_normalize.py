@@ -35,6 +35,34 @@ def test_cyrillic_substitute_does_not_rewrite_whole_document() -> None:
     assert any("Liberation" in n for n in fonts)
 
 
+def test_dejavu_cyrillic_edit_uses_dejavu_not_liberation_serif() -> None:
+    """Subset DejaVuSans (MuPDF often flags it serif) must fall back to full DejaVu, not Serif."""
+    import pytest
+
+    from craftik.settings import load_settings
+
+    font = load_settings().fonts_dir / "DejaVuSans-Regular.ttf"
+    if not font.exists():
+        pytest.skip("DejaVu fonts not fetched")
+    doc = pymupdf.open()
+    page = doc.new_page()
+    page.insert_font(fontname="dj", fontfile=str(font))
+    # Latin-only draw → subset without Cyrillic glyphs (same situation as real PDFs).
+    page.insert_text((72, 100), "V Celnici 1031/4", fontname="dj", fontsize=12)
+    data = bytes(doc.tobytes())
+    span = next(s for s in page_spans(pymupdf.open("pdf", data)[0]) if "V Celnici" in s.text)
+    assert "DejaVu" in span.font
+    x, y = _at(data, "V Celnici")
+    out, results = apply_ops(
+        data, [ReplaceText(page=0, x=x, y=y, old="V Celnici", text="В Целници")], {}
+    )
+    assert results[0].ok and results[0].font_substituted, results
+    edited = [s for s in page_spans(pymupdf.open("pdf", out)[0]) if "Целниц" in s.text]
+    assert edited
+    assert all("DejaVu" in s.font for s in edited)
+    assert all("Liberation" not in s.font for s in edited)
+
+
 def test_replace_keeping_embedded_has_no_substitute() -> None:
     pdf = (CORPUS / "chromium-00-arial.pdf").read_bytes()
     x, y = _at(pdf, "16.12.2026")
