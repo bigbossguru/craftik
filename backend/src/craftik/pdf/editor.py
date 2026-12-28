@@ -18,7 +18,6 @@ from craftik.pdf._open import open_pdf
 from craftik.pdf.analyze import Box, rect_to_mupdf, to_mupdf
 from craftik.pdf.edit import patch_area, replace_text
 from craftik.pdf.fonts import can_draw, family_font
-from craftik.pdf.normalize import normalize_document_fonts
 from craftik.pdf.structure import page_spans
 
 Color = Annotated[str, Field(pattern=r"^#[0-9a-fA-F]{6}$")]
@@ -85,14 +84,6 @@ class OpResult(BaseModel):
     warning: str | None = None
     """too_long: the new text did not fit its place even squeezed by 5 %."""
     font_substituted: bool = False
-    font_family: str | None = None
-    """Open font family when substituted (used to normalize the whole document)."""
-
-
-class OpResults(list[OpResult]):
-    """Results of apply_ops; fonts_normalized is set when the document was unified."""
-
-    fonts_normalized: bool = False
 
 
 def _rgb(color: str) -> tuple[float, float, float]:
@@ -120,7 +111,6 @@ def _replace(pdf: bytes, op: ReplaceText) -> tuple[bytes, OpResult]:
                     error=result.error,
                     warning=result.warning,
                     font_substituted=result.font_substituted,
-                    font_family=result.font_family,
                 )
     return pdf, OpResult(ok=False, error="stale_target")
 
@@ -191,12 +181,7 @@ def _patch(pdf: bytes, op: Patch) -> tuple[bytes, OpResult]:
     page = _page(doc, op.page)
     area = rect_to_mupdf(page, op.rect)
     out, result = patch_area(pdf, op.page, (area.x0, area.y0, area.x1, area.y1), op.text, op.size)
-    return out, OpResult(
-        ok=result.ok,
-        error=result.error,
-        font_substituted=True,
-        font_family=result.font_family,
-    )
+    return out, OpResult(ok=result.ok, error=result.error, font_substituted=True)
 
 
 AnyOp = ReplaceText | AddText | AddImage | DeleteImage | Patch
@@ -206,8 +191,8 @@ def apply_ops(
     pdf: bytes,
     ops: Sequence[AnyOp],
     images: dict[str, bytes],
-) -> tuple[bytes, OpResults]:
-    results = OpResults()
+) -> tuple[bytes, list[OpResult]]:
+    results: list[OpResult] = []
     for op in ops:
         try:
             if isinstance(op, ReplaceText):
@@ -225,14 +210,4 @@ def apply_ops(
         except Exception:  # malformed content: skip the operation, keep the rest
             result = OpResult(ok=False, error="verification_failed")
         results.append(result)
-
-    # Prefer the embedded font when it works. If any edit had to substitute, rewrite the
-    # whole document to that open family so original and edited text match visually.
-    family = next(
-        (r.font_family for r in results if r.ok and r.font_substituted and r.font_family),
-        None,
-    )
-    if family is not None:
-        pdf, normalized = normalize_document_fonts(pdf, family)
-        results.fonts_normalized = normalized.ok
     return pdf, results
