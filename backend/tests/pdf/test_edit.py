@@ -37,12 +37,12 @@ def test_cyrillic_missing_from_subset_uses_substitute_font() -> None:
     assert "Жукова" in _text(out)
 
 
-def test_longer_text_is_compressed_or_flagged() -> None:
+def test_longer_text_is_compressed_or_reflowed() -> None:
     pdf = (CORPUS / "chromium-00-arial.pdf").read_bytes()
     span_id, start, end = _target(pdf, "16.12.2026")
     out, result = replace_text(pdf, 0, span_id, start, end, "16 декабря 2026 г.")
     assert result.ok, result.error
-    assert result.compressed > 0 or result.warning == "too_long"
+    assert result.warning != "too_long" or result.compressed > 0
     assert "16 декабря 2026 г." in _text(out)
 
 

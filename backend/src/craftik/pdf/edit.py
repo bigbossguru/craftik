@@ -201,8 +201,10 @@ def replace_text(
             if needed <= MAX_COMPRESSION:
                 compressed = needed
                 morph = (origin, pymupdf.Matrix(1 - needed, 1))
-            else:
+            elif not reflow_tail:
+                # Still overlapping the next glyphs (no tail to rewrite) — tell the UI.
                 warning = "too_long"
+            # After a line reflow the insert is intentionally full-width: no nag warning.
         page.insert_text(
             origin,
             insert,
