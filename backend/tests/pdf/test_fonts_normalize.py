@@ -94,6 +94,31 @@ def test_two_wider_edits_on_same_line_both_apply() -> None:
     assert "Целници  1031" in raw.replace("\u00a0", " ")
 
 
+def test_three_edits_on_address_line_all_apply_after_reflow() -> None:
+    """Old X of a later word must not match a digit left behind after reflow."""
+    import pytest
+
+    from craftik.pdf.analyze import analyze
+    from craftik.settings import load_settings
+
+    font_path = load_settings().fonts_dir / "DejaVuSans-Regular.ttf"
+    if not font_path.exists():
+        pytest.skip("DejaVu fonts not fetched")
+    doc = pymupdf.open()
+    page = doc.new_page()
+    page.insert_font(fontname="dj", fontfile=str(font_path))
+    page.insert_text((72, 100), "V Celnici 1031/4, 110 00 Praha 1", fontname="dj", fontsize=12)
+    pdf = bytes(doc.tobytes())
+    aspan = next(s for s in analyze(pdf).pages[0].spans if "V Celnici" in s.text)
+    ops = [
+        ReplaceText(page=0, x=aspan.char_x[aspan.text.index(old)], y=aspan.y, old=old, text=new)
+        for old, new in [("V", "В"), ("Celnici", "Целници"), ("Praha", "Прага")]
+    ]
+    out, results = apply_ops(pdf, ops, {})
+    assert [r.ok for r in results] == [True, True, True], results
+    assert "В" in _text(out) and "Целници" in _text(out) and "Прага" in _text(out)
+
+
 def test_replace_keeping_embedded_has_no_substitute() -> None:
     pdf = (CORPUS / "chromium-00-arial.pdf").read_bytes()
     x, y = _at(pdf, "16.12.2026")

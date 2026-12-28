@@ -102,23 +102,37 @@ def _replace(pdf: bytes, op: ReplaceText) -> tuple[bytes, OpResult]:
     ox, oy = to_mupdf(page, (op.x, op.y))
     for span in page_spans(page):
         for i, (cx, cy) in enumerate(span.char_origin):
-            if abs(cx - ox) <= TOLERANCE and abs(cy - oy) <= TOLERANCE:
-                out, result = replace_text(
-                    pdf, op.page, span.id, i, i + len(op.old), op.text, expected=op.old
-                )
-                return out, OpResult(
-                    ok=result.ok,
-                    error=result.error,
-                    warning=result.warning,
-                    font_substituted=result.font_substituted,
-                )
-    # After an earlier edit reflowed this line, origins moved: find `old` on the same baseline.
+            if abs(cx - ox) > TOLERANCE or abs(cy - oy) > TOLERANCE:
+                continue
+            # After a prior reflow, old X/Y can land on a different glyph (e.g. "00" where
+            # "Praha" used to start). Only accept the hit if the text still matches.
+            if span.text[i : i + len(op.old)] != op.old:
+                continue
+            out, result = replace_text(
+                pdf, op.page, span.id, i, i + len(op.old), op.text, expected=op.old
+            )
+            return out, OpResult(
+                ok=result.ok,
+                error=result.error,
+                warning=result.warning,
+                font_substituted=result.font_substituted,
+            )
+    # Origins moved: find `old` on the same baseline (nearest match if it appears twice).
+    candidates: list[tuple[float, str, int]] = []
     for span in page_spans(page):
-        if op.old not in span.text or abs(span.origin[1] - oy) > 2.0:
+        if abs(span.origin[1] - oy) > 2.0:
             continue
-        i = span.text.index(op.old)
+        start = 0
+        while True:
+            i = span.text.find(op.old, start)
+            if i < 0:
+                break
+            candidates.append((abs(span.char_origin[i][0] - ox), span.id, i))
+            start = i + 1
+    if candidates:
+        _dist, span_id, i = min(candidates)
         out, result = replace_text(
-            pdf, op.page, span.id, i, i + len(op.old), op.text, expected=op.old
+            pdf, op.page, span_id, i, i + len(op.old), op.text, expected=op.old
         )
         return out, OpResult(
             ok=result.ok,
