@@ -50,9 +50,7 @@ def test_replace_keeping_embedded_does_not_normalize() -> None:
 
 def test_cyrillic_substitute_normalizes_whole_document() -> None:
     x, y = _at(WORD, "Иванова")
-    out, batch = apply_ops(
-        WORD, [ReplaceText(page=0, x=x, y=y, old="Иванова", text="Жукова")], {}
-    )
+    out, batch = apply_ops(WORD, [ReplaceText(page=0, x=x, y=y, old="Иванова", text="Жукова")], {})
     assert batch[0].ok
     assert batch[0].font_substituted
     assert batch.fonts_normalized
