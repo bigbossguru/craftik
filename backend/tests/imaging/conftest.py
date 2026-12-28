@@ -56,9 +56,22 @@ def wooden_desk(width: int, height: int) -> np.ndarray:
     rng = np.random.default_rng(3)
     grain = cv2.GaussianBlur(rng.normal(0, 1, (height, width)), (0, 0), sigmaX=60, sigmaY=2)
     bands = cv2.GaussianBlur(rng.normal(0, 1, (height, width)), (0, 0), sigmaX=300, sigmaY=25)
-    light = 150 + 22 * grain / grain.std() + 22 * bands / bands.std()
+    light = 150 + 22 * grain / grain.std() + 14 * bands / bands.std()
     desk: np.ndarray = light[:, :, None] * np.array([0.82, 0.93, 1.0])
     return desk
+
+
+def make_spread(width: int = 1400, height: int = 1000) -> np.ndarray:
+    """An open passport seen from above: two beige pages, a ruled table on the left one."""
+    spread = np.full((height, width, 3), (188, 204, 216), np.uint8)
+    cv2.line(spread, (width // 2, 0), (width // 2, height), (150, 165, 178), 4)
+    for x in range(70, 631, 140):
+        cv2.line(spread, (x, 150), (x, 930), (50, 50, 50), 3)
+    for y in (150, 280, 930):
+        cv2.line(spread, (70, y), (630, y), (50, 50, 50), 3)
+    for row in range(8):
+        cv2.putText(spread, f"SPECIMEN {row}", (780, 200 + 90 * row), 0, 1.4, (60, 50, 50), 3)
+    return spread
 
 
 def make_card_photo(width: int = 1600, height: int = 1200, desk: np.ndarray | None = None) -> Photo:

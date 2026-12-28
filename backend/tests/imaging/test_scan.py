@@ -17,7 +17,7 @@ from craftik.imaging.scan import (
     warp,
 )
 
-from .conftest import Photo, make_card_photo, page_image, wooden_desk
+from .conftest import Photo, make_card_photo, make_spread, page_image, wooden_desk
 
 
 def test_detects_sheet_corners(photo: Photo) -> None:
@@ -106,6 +106,18 @@ def test_card_on_a_wooden_desk_is_not_cut_out_with_the_wood() -> None:
     assert found is not None
     for (fx, fy), (tx, ty) in zip(found, card.corners, strict=True):
         assert abs(fx - tx) < 0.02 and abs(fy - ty) < 0.02, (found, card.corners)
+
+
+def test_table_inside_a_passport_is_not_taken_for_the_passport() -> None:
+    spread = make_spread()
+    assert detect_corners(spread, "passport") is None  # it fills the photo: keep all of it
+
+    photo = wooden_desk(2000, 1500)
+    photo[250:1250, 300:1700] = spread
+    found = detect_corners(photo.astype(np.uint8), "passport")
+    assert found is not None
+    true = [(0.15, 1 / 6), (0.85, 1 / 6), (0.85, 5 / 6), (0.15, 5 / 6)]
+    assert np.abs(np.array(found) - true).max() < 0.02, found
 
 
 @pytest.mark.parametrize(("kind", "ratio"), [("id_card", 85.6 / 53.98), ("passport", 176 / 125)])

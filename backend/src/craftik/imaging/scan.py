@@ -37,6 +37,10 @@ SNAP = 0.15
 cannot tell the true proportions without knowing the camera."""
 MAX_SKEW = 0.3
 """A card or passport seen at an angle differs from its true proportions by less than this."""
+SIDE_GAP = 12
+"""How far from a side, in pixels of the search copy, the colours are compared."""
+MIN_CONTRAST = 10
+"""Colour difference (Lab) between a document and the desk. Paper on both sides gives 2 to 5."""
 
 MAX_SIDE = 3508
 """Long side photos are reduced to: A4 at 300 DPI, the most a page can use."""
@@ -88,15 +92,37 @@ def _along_the_frame(quad: np.ndarray, w: int, h: int) -> bool:
     return any(int(np.sum(d < near)) >= 2 for d in (x, y, w - x, h - y))
 
 
-def _card_masks(small: np.ndarray) -> list[np.ndarray]:
+def _stands_out(quad: np.ndarray, smooth_lab: np.ndarray) -> bool:
+    """The desk begins behind every side. A table or a picture inside the document has the
+    same paper on both sides of its frame."""
+    h, w = smooth_lab.shape[:2]
+    corners = _order(quad)
+    along = np.linspace(0.1, 0.9, 60)[:, None]
+    for a, b in zip(corners, np.roll(corners, -1, axis=0), strict=True):
+        dx, dy = (b - a) / max(float(np.linalg.norm(b - a)), 1e-6)
+        points = a + along * (b - a)
+        outward = np.array([dy, -dx]) * SIDE_GAP  # the corners go clockwise
+        colours = []
+        for side in (points + outward, points - outward):
+            x = np.clip(side[:, 0], 0, w - 1).astype(int)
+            y = np.clip(side[:, 1], 0, h - 1).astype(int)
+            colours.append(smooth_lab[y, x].astype(np.float32))
+        if np.median(np.linalg.norm(colours[0] - colours[1], axis=1)) < MIN_CONTRAST:
+            return False
+    return True
+
+
+def _card_masks(smooth: np.ndarray, smooth_lab: np.ndarray) -> list[np.ndarray]:
     """Where a card may be on a patterned desk: the grain is smoothed away, and colour tells
     the card from the desk where brightness does not."""
-    smooth = cv2.medianBlur(small, 11)
     edges = cv2.Canny(cv2.cvtColor(smooth, cv2.COLOR_BGR2GRAY), 40, 120)
     masks = [cv2.dilate(edges, np.ones((3, 3), np.uint8))]
-    for channel in cv2.split(cv2.cvtColor(smooth, cv2.COLOR_BGR2LAB)):
-        _, high = cv2.threshold(channel, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
-        for mask in (high, cv2.bitwise_not(high)):
+    light, *colours = cv2.split(smooth_lab)
+    splits = [cv2.threshold(c, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)[1] for c in colours]
+    # One brightness threshold is not enough: print on the pages pulls it away from the desk.
+    splits += [np.where(light > level, 255, 0).astype(np.uint8) for level in range(60, 240, 12)]
+    for split in splits:
+        for mask in (split, cv2.bitwise_not(split)):
             masks.append(cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((9, 9), np.uint8)))
     return masks
 
@@ -124,7 +150,9 @@ def detect_corners(image: np.ndarray, document_type: DocumentType = "document") 
     _, bright = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
     masks = [edges, bright]
     if document_type != "document":
-        masks += _card_masks(small)
+        smooth = cv2.medianBlur(small, 11)
+        smooth_lab = cv2.cvtColor(smooth, cv2.COLOR_BGR2LAB)
+        masks += _card_masks(smooth, smooth_lab)
     for mask in masks:
         contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         for contour in sorted(contours, key=cv2.contourArea, reverse=True)[:5]:
@@ -134,11 +162,15 @@ def detect_corners(image: np.ndarray, document_type: DocumentType = "document") 
             quad = approx.reshape(-1, 2).astype(np.float32)
             if len(quad) != 4 or area < min_area or _whole_frame(quad, sw, sh):
                 continue
-            if document_type != "document" and _along_the_frame(quad, sw, sh):
+            if document_type != "document" and (
+                _along_the_frame(quad, sw, sh) or not _stands_out(quad, smooth_lab)
+            ):
                 continue
             if document_type == "id_card" and _part_of_card(quad, area / (sh * sw)):
                 continue
             score = area * _likeness(quad, document_type)
+            if document_type != "document":  # a piece of the desk caught along leaves gaps
+                score *= min(1.0, cv2.contourArea(contour) / area) ** 4
             if score > 0:
                 candidates.append((score, quad))
     if not candidates:
