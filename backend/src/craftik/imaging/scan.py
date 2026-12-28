@@ -41,6 +41,8 @@ SIDE_GAP = 12
 """How far from a side, in pixels of the search copy, the colours are compared."""
 MIN_CONTRAST = 10
 """Colour difference (Lab) between a document and the desk. Paper on both sides gives 2 to 5."""
+SPARE = 1.5
+"""Pixels of the search copy left around a card: a sliver of the desk is better than lost print."""
 
 MAX_SIDE = 3508
 """Long side photos are reduced to: A4 at 300 DPI, the most a page can use."""
@@ -137,6 +139,37 @@ def _likeness(quad: np.ndarray, document_type: DocumentType) -> float:
     return max(0.0, 1 - abs(measured - true) / true / MAX_SKEW)
 
 
+def _around(quad: np.ndarray, hull: np.ndarray) -> np.ndarray:
+    """The quad with its sides along the straight edges of the shape. Its own corners sit on
+    the rounded corners of the card, so its sides run inside and would cut the print off."""
+    corners = _order(quad)
+    outline = hull.reshape(-1, 2).astype(np.float32)
+    steps = np.linspace(0, 1, 50, endpoint=False)[:, None]
+    ends = np.roll(outline, -1, axis=0)
+    dense = np.concatenate([a + steps * (b - a) for a, b in zip(outline, ends, strict=True)])
+    lines = []  # normal and offset of each side
+    for a, b in zip(corners, np.roll(corners, -1, axis=0), strict=True):
+        length = max(float(np.linalg.norm(b - a)), 1e-6)
+        dx, dy = (b - a) / length
+        outward = np.array([dy, -dx])  # the corners go clockwise
+        along, off = (dense - a) @ np.array([dx, dy]) / length, (dense - a) @ outward
+        straight = dense[(along > 0.15) & (along < 0.85) & (np.abs(off) < 0.06 * length)]
+        if len(straight) < 2:
+            return corners
+        vx, vy, x, y = cv2.fitLine(straight.astype(np.float32), cv2.DIST_HUBER, 0, 0.01, 0.01)[:, 0]
+        normal = np.array([vy, -vx])
+        if normal @ outward < 0:
+            normal = -normal
+        bulge = float(np.max((straight - (x, y)) @ normal))
+        lines.append((normal, float(normal @ (x, y)) + min(bulge, 0.01 * length) + SPARE))
+    fitted = []
+    for (n1, d1), (n2, d2) in zip([lines[-1], *lines[:-1]], lines, strict=True):
+        if abs(n1[0] * n2[1] - n1[1] * n2[0]) < 0.5:  # not a corner
+            return corners
+        fitted.append(np.linalg.solve(np.array([n1, n2]), np.array([d1, d2])))
+    return np.array(fitted, dtype=np.float32)
+
+
 def detect_corners(image: np.ndarray, document_type: DocumentType = "document") -> Corners | None:
     h, w = image.shape[:2]
     scale = DETECT_SIZE / max(h, w)
@@ -172,11 +205,12 @@ def detect_corners(image: np.ndarray, document_type: DocumentType = "document") 
             if document_type != "document":  # a piece of the desk caught along leaves gaps
                 score *= min(1.0, cv2.contourArea(contour) / area) ** 4
             if score > 0:
-                candidates.append((score, quad))
+                candidates.append((score, quad, hull))
     if not candidates:
         return None
-    best = _order(max(candidates, key=lambda c: c[0])[1])
-    return [(float(x) / sw, float(y) / sh) for x, y in best]
+    _, quad, hull = max(candidates, key=lambda c: c[0])
+    best = _order(quad) if document_type == "document" else _around(quad, hull)
+    return [(min(max(float(x) / sw, 0), 1), min(max(float(y) / sh, 0), 1)) for x, y in best]
 
 
 def _true_ratio(measured: float, document_type: DocumentType) -> float:

@@ -108,6 +108,18 @@ def test_card_on_a_wooden_desk_is_not_cut_out_with_the_wood() -> None:
         assert abs(fx - tx) < 0.02 and abs(fy - ty) < 0.02, (found, card.corners)
 
 
+@pytest.mark.parametrize("wood", [False, True])
+def test_no_edge_of_a_card_with_round_corners_is_cut_off(wood: bool) -> None:
+    card = make_card_photo(desk=wooden_desk(1600, 1200) if wood else None)
+    found = detect_corners(card.image, "id_card")
+    assert found is not None
+    size = np.array([1600, 1200])
+    outline = (np.array(found) * size).astype(np.float32)
+    for corner in np.array(card.corners) * size:
+        inside = cv2.pointPolygonTest(outline, (float(corner[0]), float(corner[1])), True)
+        assert -0.5 < inside < 12, (inside, found)  # nothing lost, and hardly any desk
+
+
 def test_table_inside_a_passport_is_not_taken_for_the_passport() -> None:
     spread = make_spread()
     assert detect_corners(spread, "passport") is None  # it fills the photo: keep all of it

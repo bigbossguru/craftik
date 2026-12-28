@@ -252,7 +252,8 @@ function CameraView({ onDone, documentType }: { onDone: AddPhotos; documentType:
   const finish = () => onDone(
     shots.map((s) => s.file),
     // A video frame keeps the sheet the viewfinder saw; for the rest the server looks for it.
-    shots.map((s) => s.corners ?? undefined),
+    // Cards and passports always go to the server: the quick outline cuts their rounded corners.
+    shots.map((s) => (documentType === "document" && s.corners) || undefined),
   );
 
   const switchTorch = () => {
