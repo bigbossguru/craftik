@@ -176,8 +176,8 @@ def test_each_added_text_keeps_its_own_font() -> None:
     assert "Serif-Bold" in fonts["Serif"] and "Mono" in fonts["Mono"], fonts
 
 
-def test_long_mid_line_edit_reflows_without_too_long_warning() -> None:
-    """A much longer mid-line replacement rewrites the span tail; no nag banner."""
+def test_long_edit_at_line_end_warns_too_long() -> None:
+    """Date at end of Word span (only trailing spaces): too_long, not a silent reflow."""
     x, y = _at(WORD, "16.12.2026")
     out, results = apply_ops(
         WORD,
@@ -193,7 +193,7 @@ def test_long_mid_line_edit_reflows_without_too_long_warning() -> None:
         {},
     )
     assert results[0].ok, results
-    assert results[0].warning is None
+    assert results[0].warning == "too_long"
     assert "шестнадцатое декабря" in _text(out)
 
 

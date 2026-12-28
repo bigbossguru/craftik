@@ -37,13 +37,39 @@ def test_cyrillic_missing_from_subset_uses_substitute_font() -> None:
     assert "Жукова" in _text(out)
 
 
-def test_longer_text_is_compressed_or_reflowed() -> None:
+def test_longer_text_at_end_of_span_warns_too_long() -> None:
+    """Date is its own span in this Chromium PDF — nothing to reflow, warn the UI."""
     pdf = (CORPUS / "chromium-00-arial.pdf").read_bytes()
     span_id, start, end = _target(pdf, "16.12.2026")
     out, result = replace_text(pdf, 0, span_id, start, end, "16 декабря 2026 г.")
     assert result.ok, result.error
-    assert result.warning != "too_long" or result.compressed > 0
+    assert result.warning == "too_long" or result.compressed > 0
     assert "16 декабря 2026 г." in _text(out)
+
+
+def test_wider_edit_at_end_of_span_warns_too_long() -> None:
+    """No same-span tail (next run is a different style): warn instead of silent overlap."""
+    import pytest
+
+    from craftik.settings import load_settings
+
+    font_path = load_settings().fonts_dir / "DejaVuSans-Regular.ttf"
+    bold_path = load_settings().fonts_dir / "DejaVuSans-Bold.ttf"
+    if not font_path.exists() or not bold_path.exists():
+        pytest.skip("DejaVu fonts not fetched")
+    doc = pymupdf.open()
+    page = doc.new_page()
+    page.insert_font(fontname="dj", fontfile=str(font_path))
+    page.insert_font(fontname="djb", fontfile=str(bold_path))
+    page.insert_text((72, 100), "Celnici ", fontname="dj", fontsize=12)
+    # Bold run starts where the regular word would end — a second span on the line.
+    page.insert_text((72 + 48, 100), "1031/4", fontname="djb", fontsize=12)
+    pdf = bytes(doc.tobytes())
+    span_id, start, end = _target(pdf, "Celnici")
+    out, result = replace_text(pdf, 0, span_id, start, end, "Целниковская")
+    assert result.ok, result.error
+    assert result.warning == "too_long"
+    assert "Целниковская" in _text(out)
 
 
 def test_wider_cyrillic_word_reflows_rest_of_line_without_squash() -> None:

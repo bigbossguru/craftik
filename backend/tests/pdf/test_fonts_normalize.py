@@ -119,6 +119,40 @@ def test_three_edits_on_address_line_all_apply_after_reflow() -> None:
     assert "В" in _text(out) and "Целници" in _text(out) and "Прага" in _text(out)
 
 
+def test_later_edit_targets_second_repeated_token_after_reflow() -> None:
+    """Reflow must not make a later op rewrite the wrong copy of a repeated value."""
+    import pytest
+
+    from craftik.pdf.analyze import analyze
+    from craftik.settings import load_settings
+
+    font_path = load_settings().fonts_dir / "DejaVuSans-Regular.ttf"
+    if not font_path.exists():
+        pytest.skip("DejaVu fonts not fetched")
+    doc = pymupdf.open()
+    page = doc.new_page()
+    page.insert_font(fontname="dj", fontfile=str(font_path))
+    page.insert_text((72, 100), "Celnici 000 000", fontname="dj", fontsize=12)
+    pdf = bytes(doc.tobytes())
+    aspan = next(s for s in analyze(pdf).pages[0].spans if "Celnici" in s.text)
+    first_000 = aspan.text.index("000")
+    second_000 = aspan.text.index("000", first_000 + 1)
+    ops = [
+        ReplaceText(
+            page=0,
+            x=aspan.char_x[aspan.text.index("Celnici")],
+            y=aspan.y,
+            old="Celnici",
+            text="Целниковская",
+        ),
+        ReplaceText(page=0, x=aspan.char_x[second_000], y=aspan.y, old="000", text="111"),
+    ]
+    out, results = apply_ops(pdf, ops, {})
+    assert [r.ok for r in results] == [True, True], results
+    assert "Целниковская" in _text(out)
+    assert "000 111" in _text(out) or "000\xa0111" in pymupdf.open("pdf", out)[0].get_text()
+
+
 def test_replace_keeping_embedded_has_no_substitute() -> None:
     pdf = (CORPUS / "chromium-00-arial.pdf").read_bytes()
     x, y = _at(pdf, "16.12.2026")

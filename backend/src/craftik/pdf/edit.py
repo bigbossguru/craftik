@@ -48,6 +48,8 @@ class EditResult:
     error: str | None = None
     method: str | None = None
     """How the old text was removed: "content" (exact) or "redaction" (fallback)."""
+    tail_shift: float = 0.0
+    """MuPDF X delta applied to glyphs after the edit when the line was reflowed."""
 
 
 def _chars(text: str) -> Counter[str]:
@@ -155,9 +157,16 @@ def replace_text(
         if expand_end > end and not new_text[-1:].isspace():
             insert = new_text + " "
             width = face.text_length(insert, fontsize=span.size)
-        if width > room and room > 0 and (1 - room / width) > MAX_COMPRESSION:
+        if (
+            width > room
+            and room > 0
+            and (1 - room / width) > MAX_COMPRESSION
+            and span.text[end:].strip()
+        ):
             # Rewrite from the edit through the end of the span so glyphs stay full-width.
             # Extra space when the new word is wider — keeps a visible gap before "1031".
+            # Only when this span still has a non-space tail; a following differently styled
+            # run is a separate span and cannot be moved here — that case gets too_long.
             expand_end = len(span.text)
             insert = _join_tail(new_text, span.text[end:], extra_space=True)
             width = face.text_length(insert, fontsize=span.size)
@@ -166,6 +175,7 @@ def replace_text(
 
     x1 = span.char_x[expand_end - 1][1]
     removed = span.text[start:expand_end]
+    old_width = x1 - x0
     try:
         # Exact removal in the content stream: the rest of the line keeps its place.
         pdf_removed = remove_glyphs(
@@ -188,6 +198,7 @@ def replace_text(
 
     compressed, warning, substituted = 0.0, None, False
     font_family: str | None = None
+    tail_shift = 0.0
     if insert and resolved is not None and face is not None:
         substituted = resolved.substituted
         font_family = resolved.family if substituted else None
@@ -205,6 +216,9 @@ def replace_text(
                 # Still overlapping the next glyphs (no tail to rewrite) — tell the UI.
                 warning = "too_long"
             # After a line reflow the insert is intentionally full-width: no nag warning.
+        if reflow_tail:
+            drawn_width = width * (1 - compressed) if compressed else width
+            tail_shift = drawn_width - old_width
         page.insert_text(
             origin,
             insert,
@@ -233,6 +247,7 @@ def replace_text(
         compressed=compressed,
         warning=warning,
         method=method,
+        tail_shift=tail_shift,
     )
 
 
