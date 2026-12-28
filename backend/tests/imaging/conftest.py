@@ -51,7 +51,17 @@ def photo() -> Photo:
     return make_photo()
 
 
-def make_card_photo(width: int = 1600, height: int = 1200) -> Photo:
+def wooden_desk(width: int, height: int) -> np.ndarray:
+    """Light wood: brownish, with dark grain along the boards and uneven light."""
+    rng = np.random.default_rng(3)
+    grain = cv2.GaussianBlur(rng.normal(0, 1, (height, width)), (0, 0), sigmaX=60, sigmaY=2)
+    bands = cv2.GaussianBlur(rng.normal(0, 1, (height, width)), (0, 0), sigmaX=300, sigmaY=25)
+    light = 150 + 22 * grain / grain.std() + 22 * bands / bands.std()
+    desk: np.ndarray = light[:, :, None] * np.array([0.82, 0.93, 1.0])
+    return desk
+
+
+def make_card_photo(width: int = 1600, height: int = 1200, desk: np.ndarray | None = None) -> Photo:
     """A blue ID card (rounded corners, small print) that takes about 8 % of the photo."""
     w, h = 856, 540
     card = np.full((h, w, 3), (205, 175, 140), np.uint8)
@@ -70,7 +80,9 @@ def make_card_photo(width: int = 1600, height: int = 1200) -> Photo:
     )
     mask = cv2.warpPerspective(shape, matrix, (width, height))[:, :, None]
     warped = cv2.warpPerspective(card, matrix, (width, height)).astype(np.float32)
-    photo = np.full((height, width, 3), (52, 44, 38), np.float32) * (1 - mask) + warped * mask
+    if desk is None:
+        desk = np.full((height, width, 3), (52, 44, 38), np.float32)
+    photo = desk * (1 - mask) + warped * mask
     photo += np.random.default_rng(7).normal(0, 3, photo.shape)
     corners = [(float(x) / width, float(y) / height) for x, y in corners_px]
     return Photo(image=np.clip(photo, 0, 255).astype(np.uint8), corners=corners)

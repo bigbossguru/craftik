@@ -17,7 +17,7 @@ from craftik.imaging.scan import (
     warp,
 )
 
-from .conftest import Photo, make_card_photo, page_image
+from .conftest import Photo, make_card_photo, page_image, wooden_desk
 
 
 def test_detects_sheet_corners(photo: Photo) -> None:
@@ -94,6 +94,14 @@ def test_warp_survives_crossed_and_collapsed_corners(photo: Photo) -> None:
 def test_small_card_is_found_only_as_a_card() -> None:
     card = make_card_photo()
     assert detect_corners(card.image) is None  # too small for a sheet of paper
+    found = detect_corners(card.image, "id_card")
+    assert found is not None
+    for (fx, fy), (tx, ty) in zip(found, card.corners, strict=True):
+        assert abs(fx - tx) < 0.02 and abs(fy - ty) < 0.02, (found, card.corners)
+
+
+def test_card_on_a_wooden_desk_is_not_cut_out_with_the_wood() -> None:
+    card = make_card_photo(desk=wooden_desk(1600, 1200))
     found = detect_corners(card.image, "id_card")
     assert found is not None
     for (fx, fy), (tx, ty) in zip(found, card.corners, strict=True):

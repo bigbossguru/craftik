@@ -35,7 +35,8 @@ RATIOS: dict[DocumentType, tuple[float, ...]] = {
 SNAP = 0.15
 """Measured proportions this close to a paper size are snapped to it: one photo at an angle
 cannot tell the true proportions without knowing the camera."""
-
+MAX_SKEW = 0.3
+"""A card or passport seen at an angle differs from its true proportions by less than this."""
 
 MAX_SIDE = 3508
 """Long side photos are reduced to: A4 at 300 DPI, the most a page can use."""
@@ -80,6 +81,36 @@ def _whole_frame(quad: np.ndarray, w: int, h: int) -> bool:
     return bool(np.all(np.abs(_order(quad) - frame) < 0.01 * max(w, h)))
 
 
+def _along_the_frame(quad: np.ndarray, w: int, h: int) -> bool:
+    """A side that runs along the edge of the photo: a strip of the desk, not a card."""
+    near = 0.01 * max(w, h)
+    x, y = quad[:, 0], quad[:, 1]
+    return any(int(np.sum(d < near)) >= 2 for d in (x, y, w - x, h - y))
+
+
+def _card_masks(small: np.ndarray) -> list[np.ndarray]:
+    """Where a card may be on a patterned desk: the grain is smoothed away, and colour tells
+    the card from the desk where brightness does not."""
+    smooth = cv2.medianBlur(small, 11)
+    edges = cv2.Canny(cv2.cvtColor(smooth, cv2.COLOR_BGR2GRAY), 40, 120)
+    masks = [cv2.dilate(edges, np.ones((3, 3), np.uint8))]
+    for channel in cv2.split(cv2.cvtColor(smooth, cv2.COLOR_BGR2LAB)):
+        _, high = cv2.threshold(channel, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+        for mask in (high, cv2.bitwise_not(high)):
+            masks.append(cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((9, 9), np.uint8)))
+    return masks
+
+
+def _likeness(quad: np.ndarray, document_type: DocumentType) -> float:
+    """1 for the exact proportions of the document, 0 for a shape that cannot be one.
+    Paper comes in any size, so every sheet is as good as another."""
+    if document_type == "document":
+        return 1.0
+    measured = _proportions(_order(quad))
+    true = _true_ratio(measured, document_type)
+    return max(0.0, 1 - abs(measured - true) / true / MAX_SKEW)
+
+
 def detect_corners(image: np.ndarray, document_type: DocumentType = "document") -> Corners | None:
     h, w = image.shape[:2]
     scale = DETECT_SIZE / max(h, w)
@@ -91,7 +122,10 @@ def detect_corners(image: np.ndarray, document_type: DocumentType = "document") 
     # Edges find a sheet on any background; a brightness threshold helps on busy desks.
     edges = cv2.dilate(cv2.Canny(gray, 40, 120), np.ones((3, 3), np.uint8))
     _, bright = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
-    for mask in (edges, bright):
+    masks = [edges, bright]
+    if document_type != "document":
+        masks += _card_masks(small)
+    for mask in masks:
         contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         for contour in sorted(contours, key=cv2.contourArea, reverse=True)[:5]:
             hull = cv2.convexHull(contour)
@@ -100,9 +134,13 @@ def detect_corners(image: np.ndarray, document_type: DocumentType = "document") 
             quad = approx.reshape(-1, 2).astype(np.float32)
             if len(quad) != 4 or area < min_area or _whole_frame(quad, sw, sh):
                 continue
+            if document_type != "document" and _along_the_frame(quad, sw, sh):
+                continue
             if document_type == "id_card" and _part_of_card(quad, area / (sh * sw)):
                 continue
-            candidates.append((area, quad))
+            score = area * _likeness(quad, document_type)
+            if score > 0:
+                candidates.append((score, quad))
     if not candidates:
         return None
     best = _order(max(candidates, key=lambda c: c[0])[1])
