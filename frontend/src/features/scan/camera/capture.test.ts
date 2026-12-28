@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   availableFlashModes,
   fillLightFor,
+  flashModesFor,
   focusPoint,
   nextFlashMode,
   parseCaps,
@@ -20,6 +21,13 @@ describe("flash", () => {
     expect(availableFlashModes(["flash"])).toEqual(["on"]);
     expect(availableFlashModes([])).toEqual([]);
     expect(availableFlashModes(undefined)).toEqual([]);
+  });
+
+  it("falls back to all modes when the camera reported none (Brave on Galaxy S23)", () => {
+    expect(flashModesFor(undefined)).toEqual(["off", "auto", "on"]);
+    expect(flashModesFor([])).toEqual(["off", "auto", "on"]);
+    expect(flashModesFor(["off", "flash"])).toEqual(["off", "on"]);
+    expect(flashModesFor(["off"])).toEqual([]);
   });
 
   it("cycles through the available modes and wraps around", () => {

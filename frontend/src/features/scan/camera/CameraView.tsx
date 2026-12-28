@@ -9,8 +9,8 @@ import type { AddPhotos } from "../PhotoToPdf";
 import type { Corners, DocumentType } from "../scanState";
 import { createAutoShoot } from "./autoshoot";
 import {
-  availableFlashModes,
   fillLightFor,
+  flashModesFor,
   FLASH_LABELS,
   focusPoint,
   nextFlashMode,
@@ -131,7 +131,13 @@ function CameraView({ onDone, documentType }: { onDone: AddPhotos; documentType:
           addShot(await photo.takePhoto(settings), found);
           return;
         } catch {
-          // Fall through to the video frame.
+          try {
+            // The flash mode may be one this camera does not accept: retry without settings.
+            addShot(await photo.takePhoto(), found);
+            return;
+          } catch {
+            // Fall through to the video frame.
+          }
         }
       }
       fromVideo(found);
@@ -196,7 +202,7 @@ function CameraView({ onDone, documentType }: { onDone: AddPhotos; documentType:
             if (stopped) return;
             photoRef.current = photo;
             photoModesRef.current = reported?.fillLightMode;
-            const modes = availableFlashModes(reported?.fillLightMode);
+            const modes = flashModesFor(reported?.fillLightMode);
             if (modes.length) setFlashModes(modes);
           } catch {
             // No still photography on this camera: capture falls back to video frames.

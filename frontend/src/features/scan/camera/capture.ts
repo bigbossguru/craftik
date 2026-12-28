@@ -21,6 +21,18 @@ export function availableFlashModes(fillLightMode?: readonly string[]): FlashMod
   return FLASH_ORDER.filter((m) => seen.has(m));
 }
 
+/**
+ * Modes to offer the switch for a camera whose capabilities were reported.
+ * Some Chromium-based browsers (Brave) report no fillLightMode at all for a camera that does
+ * have a flash: then offer everything and let takePhoto ignore or refuse what it cannot do
+ * (the capture retries without settings). A camera that reports only "off" really has no flash.
+ */
+export function flashModesFor(reported?: readonly string[]): FlashMode[] {
+  if (!reported?.length) return [...FLASH_ORDER];
+  const modes = availableFlashModes(reported);
+  return modes.length === 1 && modes[0] === "off" ? [] : modes;
+}
+
 /** The next switch position among those available; stays put when there is nothing to offer. */
 export function nextFlashMode(current: FlashMode, available: readonly FlashMode[]): FlashMode {
   if (!available.length) return current;
