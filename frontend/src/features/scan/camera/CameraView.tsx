@@ -73,6 +73,7 @@ function CameraView({ onDone, documentType }: { onDone: AddPhotos; documentType:
   const [size, setSize] = useState<[number, number] | null>(null);
   const [flashMode, setFlashMode] = useState<FlashMode>("off");
   const [flashModes, setFlashModes] = useState<FlashMode[] | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [focusRing, setFocusRing] = useState<{ left: number; top: number; key: number } | null>(null);
 
   const video = useRef<HTMLVideoElement>(null);
@@ -96,6 +97,12 @@ function CameraView({ onDone, documentType }: { onDone: AddPhotos; documentType:
     return () => clearTimeout(hide);
   }, [focusRing]);
 
+  useEffect(() => {
+    if (!notice) return;
+    const hide = setTimeout(() => setNotice(null), 4000);
+    return () => clearTimeout(hide);
+  }, [notice]);
+
   const addShot = (blob: Blob, found: Corners | null) => {
     const n = shotsRef.current.length + 1;
     const file = new File([blob], `Снимок ${n}.jpg`, { type: "image/jpeg" });
@@ -115,25 +122,32 @@ function CameraView({ onDone, documentType }: { onDone: AddPhotos; documentType:
   };
 
   /** A real photo from the sensor (full resolution, autofocus, flash) where the browser can;
-   * a video frame otherwise — a video frame is what made the pictures look soft. */
+   * a video frame otherwise — a video frame is what made the pictures look soft.
+   * A sensor photo is framed differently from the video (usually 4:3 against 16:9), so the
+   * viewfinder's corners do not fit it: the server looks for the sheet on the photo itself. */
   const capture = async (found: Corners | null) => {
     if (capturingRef.current) return;
     capturingRef.current = true;
     try {
       const photo = photoRef.current;
       if (photo) {
+        const want = fillLightFor(flashRef.current);
         try {
           const settings: PhotoSettings = {};
-          const want = fillLightFor(flashRef.current);
           if (!photoModesRef.current?.length || photoModesRef.current.includes(want)) {
             settings.fillLightMode = want;
           }
-          addShot(await photo.takePhoto(settings), found);
+          addShot(await photo.takePhoto(settings), null);
           return;
         } catch {
           try {
             // The flash mode may be one this camera does not accept: retry without settings.
-            addShot(await photo.takePhoto(), found);
+            addShot(await photo.takePhoto(), null);
+            if (want !== "off") {
+              setFlashModes(null);
+              setFlashMode("off");
+              setNotice("Вспышка недоступна в этом браузере");
+            }
             return;
           } catch {
             // Fall through to the video frame.
@@ -237,7 +251,7 @@ function CameraView({ onDone, documentType }: { onDone: AddPhotos; documentType:
 
   const finish = () => onDone(
     shots.map((s) => s.file),
-    // A sheet the viewfinder saw skips detection on the server; otherwise the server looks for it.
+    // A video frame keeps the sheet the viewfinder saw; for the rest the server looks for it.
     shots.map((s) => s.corners ?? undefined),
   );
 
@@ -280,7 +294,7 @@ function CameraView({ onDone, documentType }: { onDone: AddPhotos; documentType:
 
   const last = shots.at(-1);
   const message =
-    detector === "failed" ? "Автоснимок недоступен — снимайте кнопкой" : detector === "loading" ? "Готовлю камеру…" : hint;
+    notice ? notice : detector === "failed" ? "Автоснимок недоступен — снимайте кнопкой" : detector === "loading" ? "Готовлю камеру…" : hint;
 
   return (
     <div
