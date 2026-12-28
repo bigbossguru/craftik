@@ -88,7 +88,10 @@ def test_two_wider_edits_on_same_line_both_apply() -> None:
         {},
     )
     assert [r.ok for r in results] == [True, True], results
-    assert "Целници 1031 Прага" in _text(out)
+    text = _text(out)
+    assert "Целници" in text and "1031" in text and "Прага" in text
+    raw = next(s.text for s in page_spans(pymupdf.open("pdf", out)[0]) if "Целниц" in s.text)
+    assert "Целници  1031" in raw.replace("\u00a0", " ")
 
 
 def test_replace_keeping_embedded_has_no_substitute() -> None:

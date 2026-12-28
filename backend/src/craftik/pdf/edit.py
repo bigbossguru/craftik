@@ -23,6 +23,20 @@ MAX_COMPRESSION = 0.05
 """New text may be squeezed horizontally by at most 5 % to fit the old text's width."""
 
 
+def _join_tail(prefix: str, tail: str, *, extra_space: bool) -> str:
+    """Join the replacement with the rest of the span; keep a clear gap before digits/words.
+
+    When the new word is wider than the old one (`extra_space`), insert an additional
+    space so Cyrillic does not sit flush against the following token.
+    """
+    rest = tail.lstrip(" \t\u00a0")
+    if not rest:
+        return prefix
+    gap = "  " if extra_space else " "
+    base = prefix.rstrip(" \t\u00a0")
+    return base + gap + rest
+
+
 @dataclass(frozen=True)
 class EditResult:
     ok: bool
@@ -138,13 +152,14 @@ def replace_text(
         while width > room and expand_end < len(span.text) and span.text[expand_end].isspace():
             room = span.char_x[expand_end][1] - x0
             expand_end += 1
-        if expand_end > end and not new_text[-1].isspace():
+        if expand_end > end and not new_text[-1:].isspace():
             insert = new_text + " "
             width = face.text_length(insert, fontsize=span.size)
         if width > room and room > 0 and (1 - room / width) > MAX_COMPRESSION:
             # Rewrite from the edit through the end of the span so glyphs stay full-width.
+            # Extra space when the new word is wider — keeps a visible gap before "1031".
             expand_end = len(span.text)
-            insert = new_text + span.text[end:]
+            insert = _join_tail(new_text, span.text[end:], extra_space=True)
             width = face.text_length(insert, fontsize=span.size)
             room = max(room, span.bbox[2] - x0)
             reflow_tail = True

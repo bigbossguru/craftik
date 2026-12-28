@@ -65,9 +65,11 @@ def test_wider_cyrillic_word_reflows_rest_of_line_without_squash() -> None:
     assert result.ok, result.error
     assert result.compressed <= 0.05
     assert "Целници 1031/4" in _text(out)
+    drawn = next(s for s in page_spans(pymupdf.open("pdf", out)[0]) if s.text.startswith("Целниц"))
+    # Wider Cyrillic gets an extra space before the following digits (raw span keeps both).
+    assert "Целници  1031" in drawn.text.replace("\u00a0", " ")
     face = pymupdf.Font(fontfile=str(font_path))
     natural = face.text_length("Целници", fontsize=12)
-    drawn = next(s for s in page_spans(pymupdf.open("pdf", out)[0]) if s.text.startswith("Целниц"))
     word_w = drawn.char_x[len("Целници") - 1][1] - drawn.char_x[0][0]
     assert word_w >= natural * 0.95 - 0.2
 
