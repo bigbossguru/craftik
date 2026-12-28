@@ -1,6 +1,6 @@
 "use client";
 
-import { Camera, Flashlight, FlashlightOff, ImagePlus, RotateCcw } from "lucide-react";
+import { Camera, Flashlight, FlashlightOff, ImagePlus, RotateCcw, Zap, ZapOff } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -8,6 +8,18 @@ import { Button } from "@/components/ui/button";
 import type { AddPhotos } from "../PhotoToPdf";
 import type { Corners, DocumentType } from "../scanState";
 import { createAutoShoot } from "./autoshoot";
+import {
+  availableFlashModes,
+  fillLightFor,
+  FLASH_LABELS,
+  focusPoint,
+  nextFlashMode,
+  parseCaps,
+  videoConstraints,
+  type CameraCaps,
+  type FlashMode,
+  type FocusPoint,
+} from "./capture";
 import type { DetectReply, DetectRequest } from "./detect.worker";
 
 const ACCEPT = "image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif";
@@ -16,6 +28,15 @@ const DETECT_EVERY_MS = 120;
 
 type Shot = { file: File; url: string; corners: Corners | null };
 type Status = "starting" | "live" | "unavailable";
+
+const NO_CAPS: CameraCaps = { torch: false, flashModes: [], continuousFocus: false, tapFocus: false };
+
+/** Continuous autofocus, aimed at a point of the picture when one is given. */
+function applyFocus(track: MediaStreamTrack, point?: FocusPoint): Promise<void> {
+  const set: Record<string, unknown> = { focusMode: "continuous" };
+  if (point) set.pointsOfInterest = [point];
+  return track.applyConstraints({ advanced: [set] } as unknown as MediaTrackConstraints);
+}
 
 /** The «Снять камерой» button and the full-screen camera it opens. */
 export function CameraCapture({ onPhotos, documentType }: { onPhotos: AddPhotos; documentType: DocumentType }) {
@@ -48,37 +69,75 @@ function CameraView({ onDone, documentType }: { onDone: AddPhotos; documentType:
   const [auto, setAuto] = useState(true);
   const [torch, setTorch] = useState<boolean | null>(null);
   const [shots, setShots] = useState<Shot[]>([]);
-  const [flash, setFlash] = useState(0);
+  const [shutter, setShutter] = useState(0);
   const [size, setSize] = useState<[number, number] | null>(null);
+  const [flashMode, setFlashMode] = useState<FlashMode>("off");
+  const [flashModes, setFlashModes] = useState<FlashMode[] | null>(null);
+  const [focusRing, setFocusRing] = useState<{ left: number; top: number; key: number } | null>(null);
 
   const video = useRef<HTMLVideoElement>(null);
   const track = useRef<MediaStreamTrack | null>(null);
   const autoRef = useRef(auto);
   const shotsRef = useRef(shots);
+  const flashRef = useRef(flashMode);
+  const capsRef = useRef<CameraCaps>(NO_CAPS);
+  const photoRef = useRef<ImageCapture | null>(null);
+  const photoModesRef = useRef<FillLightMode[] | undefined>(undefined);
+  const capturingRef = useRef(false);
   useEffect(() => {
     autoRef.current = auto;
     shotsRef.current = shots;
+    flashRef.current = flashMode;
   });
 
+  useEffect(() => {
+    if (!focusRing) return;
+    const hide = setTimeout(() => setFocusRing(null), 1200);
+    return () => clearTimeout(hide);
+  }, [focusRing]);
+
+  const addShot = (blob: Blob, found: Corners | null) => {
+    const n = shotsRef.current.length + 1;
+    const file = new File([blob], `Снимок ${n}.jpg`, { type: "image/jpeg" });
+    setShots((s) => [...s, { file, url: URL.createObjectURL(file), corners: found }]);
+    setShutter((f) => f + 1);
+  };
+
   /** Grab the current video frame at full resolution. */
-  const capture = (found: Corners | null) => {
+  const fromVideo = (found: Corners | null) => {
     const v = video.current;
     if (!v || !v.videoWidth) return;
     const canvas = document.createElement("canvas");
     canvas.width = v.videoWidth;
     canvas.height = v.videoHeight;
     canvas.getContext("2d")!.drawImage(v, 0, 0);
-    canvas.toBlob(
-      (blob) => {
-        if (!blob) return;
-        const n = shotsRef.current.length + 1;
-        const file = new File([blob], `Снимок ${n}.jpg`, { type: "image/jpeg" });
-        setShots((s) => [...s, { file, url: URL.createObjectURL(file), corners: found }]);
-        setFlash((f) => f + 1);
-      },
-      "image/jpeg",
-      0.92,
-    );
+    canvas.toBlob((blob) => blob && addShot(blob, found), "image/jpeg", 0.92);
+  };
+
+  /** A real photo from the sensor (full resolution, autofocus, flash) where the browser can;
+   * a video frame otherwise — a video frame is what made the pictures look soft. */
+  const capture = async (found: Corners | null) => {
+    if (capturingRef.current) return;
+    capturingRef.current = true;
+    try {
+      const photo = photoRef.current;
+      if (photo) {
+        try {
+          const settings: PhotoSettings = {};
+          const want = fillLightFor(flashRef.current);
+          if (!photoModesRef.current?.length || photoModesRef.current.includes(want)) {
+            settings.fillLightMode = want;
+          }
+          addShot(await photo.takePhoto(settings), found);
+          return;
+        } catch {
+          // Fall through to the video frame.
+        }
+      }
+      fromVideo(found);
+    } finally {
+      capturingRef.current = false;
+    }
   };
   const captureRef = useRef(capture);
   useEffect(() => {
@@ -109,15 +168,12 @@ function CameraView({ onDone, documentType }: { onDone: AddPhotos; documentType:
       setCorners(latest);
       const decision = autoShoot.update(reply.frame, performance.now());
       setHint(decision.hint);
-      if (decision.shoot && autoRef.current) captureRef.current(latest);
+      if (decision.shoot && autoRef.current) void captureRef.current(latest);
     };
     worker.onerror = () => setDetector("failed");
 
     navigator.mediaDevices
-      .getUserMedia({
-        video: { facingMode: { ideal: "environment" }, width: { ideal: 3840 }, height: { ideal: 2160 } },
-        audio: false,
-      })
+      .getUserMedia(videoConstraints())
       .then(async (s) => {
         if (stopped) return s.getTracks().forEach((t) => t.stop());
         stream = s;
@@ -126,7 +182,26 @@ function CameraView({ onDone, documentType }: { onDone: AddPhotos; documentType:
         await v.play().catch(() => {});
         setSize([v.videoWidth, v.videoHeight]);
         track.current = s.getVideoTracks()[0] as MediaStreamTrack;
-        if ((track.current.getCapabilities?.() as { torch?: boolean } | undefined)?.torch) setTorch(false);
+        const caps = parseCaps(track.current.getCapabilities?.());
+        capsRef.current = caps;
+        if (caps.torch) setTorch(false);
+        if (caps.continuousFocus) void applyFocus(track.current).catch(() => undefined);
+        if (typeof ImageCapture !== "undefined") {
+          try {
+            const photo = new ImageCapture(track.current);
+            const reported = await Promise.race([
+              photo.getPhotoCapabilities(),
+              new Promise<null>((done) => setTimeout(() => done(null), 1500)),
+            ]);
+            if (stopped) return;
+            photoRef.current = photo;
+            photoModesRef.current = reported?.fillLightMode;
+            const modes = availableFlashModes(reported?.fillLightMode);
+            if (modes.length) setFlashModes(modes);
+          } catch {
+            // No still photography on this camera: capture falls back to video frames.
+          }
+        }
         setStatus("live");
         timer = setInterval(() => {
           if (pending || !v.videoWidth) return;
@@ -165,6 +240,29 @@ function CameraView({ onDone, documentType }: { onDone: AddPhotos; documentType:
     track.current
       ?.applyConstraints({ advanced: [{ torch: next } as MediaTrackConstraintSet] })
       .then(() => setTorch(next), () => setTorch(null));
+  };
+
+  const cycleFlash = () => setFlashMode((m) => nextFlashMode(m, flashModes ?? []));
+
+  /** Tap the picture to focus there; the ring shows where the camera will look. */
+  const tapFocus = (e: React.PointerEvent<HTMLDivElement>) => {
+    if ((e.target as HTMLElement).closest("button,label,input")) return;
+    const v = video.current;
+    if (!v || !size) return;
+    const rect = v.getBoundingClientRect();
+    const point = focusPoint(e.clientX, e.clientY, rect, { width: size[0], height: size[1] });
+    if (!point) return;
+    setFocusRing({ left: e.clientX - rect.left, top: e.clientY - rect.top, key: Date.now() });
+    const t = track.current;
+    const caps = capsRef.current;
+    if (!t) return;
+    if (caps.tapFocus) {
+      void applyFocus(t, point).catch(() => {
+        if (caps.continuousFocus) void applyFocus(t).catch(() => undefined);
+      });
+    } else if (caps.continuousFocus) {
+      void applyFocus(t).catch(() => undefined);
+    }
   };
 
   const retake = () =>
@@ -210,7 +308,7 @@ function CameraView({ onDone, documentType }: { onDone: AddPhotos; documentType:
         </div>
       ) : (
         <>
-          <div className="relative min-h-0 flex-1">
+          <div className="relative min-h-0 flex-1" onPointerDown={tapFocus}>
             <video ref={video} muted playsInline className="absolute inset-0 h-full w-full object-contain" />
             {size && corners && (
               <svg
@@ -229,7 +327,15 @@ function CameraView({ onDone, documentType }: { onDone: AddPhotos; documentType:
                 />
               </svg>
             )}
-            {flash > 0 && <div key={flash} className="animate-shutter pointer-events-none absolute inset-0 bg-white" />}
+            {focusRing && (
+              <div
+                key={focusRing.key}
+                aria-hidden
+                className="border-stamp pointer-events-none absolute size-16 -translate-x-1/2 -translate-y-1/2 rounded-full border-[3px] bg-white/10"
+                style={{ left: focusRing.left, top: focusRing.top }}
+              />
+            )}
+            {shutter > 0 && <div key={shutter} className="animate-shutter pointer-events-none absolute inset-0 bg-white" />}
             {message && (
               <p
                 role="status"
@@ -249,6 +355,22 @@ function CameraView({ onDone, documentType }: { onDone: AddPhotos; documentType:
               Автоснимок
             </label>
             <div className="absolute top-3 right-3 flex gap-2">
+              {flashModes && (
+                <button
+                  type="button"
+                  aria-label={`Вспышка: ${FLASH_LABELS[flashMode].toLowerCase()}. Нажмите, чтобы изменить`}
+                  aria-pressed={flashMode !== "off"}
+                  onClick={cycleFlash}
+                  className="flex h-11 items-center gap-1.5 rounded-full bg-black/50 px-3 text-sm"
+                >
+                  {flashMode === "off" ? (
+                    <ZapOff className="size-5" aria-hidden />
+                  ) : (
+                    <Zap className="size-5" aria-hidden />
+                  )}
+                  {FLASH_LABELS[flashMode]}
+                </button>
+              )}
               {torch !== null && (
                 <button
                   type="button"
@@ -289,7 +411,7 @@ function CameraView({ onDone, documentType }: { onDone: AddPhotos; documentType:
               type="button"
               aria-label="Сделать снимок"
               disabled={status !== "live"}
-              onClick={() => capture(corners)}
+              onClick={() => void capture(corners)}
               className="mx-auto grid size-18 place-items-center rounded-full border-4 border-white transition active:scale-95 disabled:opacity-40"
             >
               <span className="size-14 rounded-full bg-white" />
